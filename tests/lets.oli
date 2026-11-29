@@ -1,0 +1,6 @@
+
+fn main(): i32 {
+    let a: i8 = 0
+    let b: char = '4'
+    let mut c: i8 = a + b
+}
