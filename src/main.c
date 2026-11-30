@@ -2,44 +2,45 @@
 #include "shic/io/file.h"
 #include "shic/memory/mallocator.h"
 #include "shic/error/error.h"
-#include "compiler/lexer.h"
+#include "shic/core/fnattrib.h"
+#include "compiler/parser.h"
 
 Allocator *g_allocator = allocator(&g_mallocator);
 
-static File *loadFile(const char *path) {
-	File *file = file_create(g_allocator, path);
-	
-	if (!file_load(file)) {
-		error("failed to load '{}': {}",
-			path, error_get());
-		file_destroy(file);
-		return nullptr;
-	}
-	return file;
+File *file;
+Lexer *lexer;
+Parser *parser;
+
+static execOnInit void constructor() {
+	file = file_create(g_allocator, nullptr);
+	lexer = lexer_create(g_allocator);
+	parser = parser_create(g_allocator);
 }
 
-static Lexer *lexFile(File *file) {
-	Lexer *lexer = lexer_create(g_allocator);
-
-	if (!lexer_tokenize(lexer, file)) {
-		file_destroy(file);
-		lexer_destroy(lexer);
-		return nullptr;
-	}
-	return lexer;
+static execOnExit void destructor() {
+	parser_destroy(parser);
+	lexer_destroy(lexer);
+	file_destroy(file);
 }
 
 static bool compileFile(const char *inPath) {
 	log("Compiling {}", inPath);
-	File *inFile = loadFile(inPath);
-	if (!inFile)
+	
+	file_pathSet(file, inPath);
+	if (!file_load(file)) {
+		error("[{}] {}", inPath, error_get());
 		return false;
+	}
 
-	Lexer *lexer = lexFile(inFile);
-	if (!lexer)
+	if (!lexer_tokenize(lexer, file))
 		return false;
 	log("--- LEXER ---");
 	lexer_dump(lexer);
+
+	if (!parser_parse(parser, lexer))
+		return false;
+	log("--- PARSER ---");
+	parser_dump(parser);
 	
 	return true;
 }

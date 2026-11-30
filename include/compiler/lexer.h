@@ -5,6 +5,7 @@
 
 typedef struct {
 	Allocator *allocator;
+	const char *filePath;
 	Dynlist(Token) tokens;
 } Lexer;
 
