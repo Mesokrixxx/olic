@@ -1,0 +1,142 @@
+#include "compiler/node.h"
+#include "shic/debug/assert.h"
+#include "shic/io/print.h"
+
+Node *node_create(Allocator *allocator, NodeKind kind) {
+	Node *node = allocator_alloc(allocator, sizeof(Node));
+	*node = (Node){
+		.allocator = allocator,
+		.kind = kind,
+	};
+
+	switch (node->kind) {
+		case (NODE_FN):
+			dynlist_init(allocator, &node->fn.args);
+			break ;
+
+		case (NODE_BLOCK):
+			dynlist_init(allocator, &node->block.nodes);
+			break ;
+
+		default: 
+			break ;
+	}
+	return node;
+}
+
+void node_dump(const Node *node) {
+	switch (node->kind) {
+		case (NODE_FN):
+			print("fn {}(", node->fn.name);
+			dynlist_forEach(node->fn.args, it) {
+				const Node *current = *it.elem;
+
+				node_dump(current);
+				if (it.idx + 1 < it.end)
+					print(", ");
+			}
+			print("): ");
+			node_dump(node->fn.returnType);
+			print(" ");
+			node_dump(node->fn.block);
+			break ;
+
+		case (NODE_ARG):
+			print("{}: ", node->arg.name);
+			node_dump(node->arg.type);
+			break ;
+
+		case (NODE_BLOCK):
+			print("{\n");
+			dynlist_forEach(node->block.nodes, it) {
+				const Node *current = *it.elem;
+
+				print("{t' '4}");
+				node_dump(current);
+				print("\n");
+			}
+			print("}");
+			break ;
+
+		case (NODE_RETURN):
+			print("return ");
+			node_dump(node->ret.value);
+			break ;
+
+		case (NODE_BINARY):
+			print("(");
+			node_dump(node->binary.left);
+			print(") {} (", op_sv(node->binary.op));
+			node_dump(node->binary.right);
+			print(")");
+			break ;
+
+		case (NODE_LUNARY):
+			print("{}(", op_sv(node->unary.op));
+			node_dump(node->unary.expr);
+			print(")");
+			break ;
+
+		case (NODE_RUNARY):
+			print("(");
+			node_dump(node->unary.expr);
+			print("){}", node->unary.expr);
+			break ;
+
+		case (NODE_TYPE):
+			print("{}", any_kindSV((Any){ .kind = node->type.kind }));
+			break ;
+
+		case (NODE_VALUE):
+			print("{}", node->value);
+			break ;
+
+		default:
+			unreachable();
+	}
+}
+
+void node_destroy(Node *node) {
+	if (!node)
+		return ;
+	switch (node->kind) {
+		case (NODE_FN):
+			dynlist_forEach(node->fn.args, it)
+				node_destroy(*it.elem);
+			dynlist_destroy(node->fn.args);
+			node_destroy(node->fn.returnType);
+			node_destroy(node->fn.block);
+			break ;
+
+		case (NODE_ARG):
+			node_destroy(node->arg.type);
+			break ;
+
+		case (NODE_BLOCK):
+			dynlist_forEach(node->block.nodes, it)
+				node_destroy(*it.elem);
+			break ;
+
+		case (NODE_RETURN):
+			node_destroy(node->ret.value);
+			break ;
+
+		case (NODE_BINARY):
+			node_destroy(node->binary.left);
+			node_destroy(node->binary.right);
+			break ;
+
+		case (NODE_LUNARY):
+		case (NODE_RUNARY):
+			node_destroy(node->unary.expr);
+			break ;
+
+		case (NODE_TYPE):
+		case (NODE_VALUE):
+			break ;
+
+		default:
+			break ;
+	}
+	allocator_free(node->allocator, node);
+}

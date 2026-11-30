@@ -9,12 +9,17 @@ Parser *parser_create(Allocator *allocator) {
 	return parser;
 }
 
-bool parser_parse(Parser *, const Lexer *) {
+bool parser_parse(Parser *parser, const Lexer *lexer, const char *filePath) {
+	
 	return true;
 }
 
-void parser_dump(const Parser *) {
+void parser_dump(const Parser *parser) {
+	dynlist_forEach(parser->nodes, it) {
+		const Node *current = *it.elem;
 
+		node_dump(current);
+	}
 }
 
 void parser_destroy(Parser *parser) {

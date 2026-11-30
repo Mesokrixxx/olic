@@ -1,6 +1,7 @@
 #pragma once
 
 #include "shic/types/any.h"
+#include "compiler/op.h"
 
 #define _TOKEN_KEYWORD_LIST(X) \
 	X(LET, "let") \
@@ -11,11 +12,7 @@
 	X(I32, "i32")
 
 #define _TOKEN_SEPARATOR_LIST(X) \
-	X(ASSIGN, "=") \
-	X(ADD, "+") \
-	X(SUB, "-") \
-	X(STAR, "*") \
-	X(DIV, "/") \
+	_OP_LIST(X) \
 	X(COLON, ":") \
 	X(LPAREN, "(") \
 	X(RPAREN, ")") \

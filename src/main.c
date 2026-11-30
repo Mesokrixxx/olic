@@ -32,12 +32,12 @@ static bool compileFile(const char *inPath) {
 		return false;
 	}
 
-	if (!lexer_tokenize(lexer, file))
+	if (!lexer_tokenize(lexer, file, inPath))
 		return false;
 	log("--- LEXER ---");
 	lexer_dump(lexer);
 
-	if (!parser_parse(parser, lexer))
+	if (!parser_parse(parser, lexer, inPath))
 		return false;
 	log("--- PARSER ---");
 	parser_dump(parser);

@@ -21,8 +21,7 @@ Lexer *lexer_create(Allocator *allocator) {
 	return lexer;
 }
 
-bool lexer_tokenize(Lexer *lexer, const File *file) {
-	lexer->filePath = file->path;
+bool lexer_tokenize(Lexer *lexer, const File *file, const char *filePath) {
 	dynlist_clear(lexer->tokens);
 
 	const char *content = file->content;
@@ -87,7 +86,7 @@ bool lexer_tokenize(Lexer *lexer, const File *file) {
 			tok.kind = TOKEN_VALUE;
 			tok.info.length = end - start;
 			if (value.kind == ANY_UNKNOWN) {
-				error("[{}] {}", lexer->filePath, error_get());
+				error("[{}] {}", filePath, error_get());
 				token_infoDump(&tok);
 				return false;
 			}
@@ -104,7 +103,7 @@ bool lexer_tokenize(Lexer *lexer, const File *file) {
 			u8 value;
 			if (content[i] == '\'' || !content[i]) {
 				error("[{}] {}", 
-					lexer->filePath,
+					filePath,
 					content[i] ? "empty character constant" : "unclosed character constant");
 				token_infoDump(&tok);
 				return false;
@@ -123,7 +122,7 @@ bool lexer_tokenize(Lexer *lexer, const File *file) {
 					case ('\r'): value = '\r'; break ;
 					case ('\''): value = '\''; break ;
 					default:
-						error("[{}] invalid escape character constant", lexer->filePath);
+						error("[{}] invalid escape character constant", filePath);
 						token_infoDump(&tok);
 						return false;
 				}
@@ -133,7 +132,7 @@ bool lexer_tokenize(Lexer *lexer, const File *file) {
 				value = content[i++];
 
 			if (content[i++] != '\'') {
-				error("[{}] invalid character constant", lexer->filePath);
+				error("[{}] invalid character constant", filePath);
 				token_infoDump(&tok);
 				return false;
 			}
@@ -151,7 +150,7 @@ bool lexer_tokenize(Lexer *lexer, const File *file) {
 			while (content[i] != '"') {
 				if (!content[i] || content[i] == '\n') {
 					tok.info.length = (content + i) - tok.info.lineSV.str;
-					error("[{}] unclosed string", lexer->filePath);
+					error("[{}] unclosed string", filePath);
 					token_infoDump(&tok);
 					return false;
 				}
@@ -170,7 +169,7 @@ bool lexer_tokenize(Lexer *lexer, const File *file) {
 			tok.kind = token_seperatorGet(start, &end);
 			if (tok.kind == TOKEN_EOF) {
 				tok.kind = _TOKEN_SEPARATOR_START;
-				error("[{}] unexpected character", lexer->filePath);
+				error("[{}] unexpected character", filePath);
 				token_infoDump(&tok);
 				return false;
 			}
