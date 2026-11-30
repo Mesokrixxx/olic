@@ -19,14 +19,14 @@ fn main(): i32 {
     .5e12
     512e4f
 
-	' '
-	' '
-	'\\'
-	'\''
-	"Hello, World"
-	"hi"
+    ' '
+    ' '
+    '\\'
+    '\''
+    "Hello, World"
+    "hi"
 
-	true
-	false
-	return 0
+    true
+    false
+    return 0
 }
