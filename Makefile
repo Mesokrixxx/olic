@@ -5,7 +5,7 @@ CFLAGS = -Wall -Wextra -std=c23 -Iinclude
 LDFLAGS = -Llib -lshic
 
 SRC += src/main.c
-SRC += src/compiler/token.c src/compiler/lexer.c src/compiler/parser.c
+SRC += src/compiler/op.c src/compiler/token.c src/compiler/node.c src/compiler/lexer.c src/compiler/parser.c
 
 DEBUG ?= 1
 ifeq ($(DEBUG),1)

@@ -1,4 +1,5 @@
 #include "compiler/parser.h"
+#include "shic/io/print.h"
 
 Parser *parser_create(Allocator *allocator) {
 	Parser *parser = allocator_alloc(allocator, sizeof(Parser));
@@ -19,6 +20,7 @@ void parser_dump(const Parser *parser) {
 		const Node *current = *it.elem;
 
 		node_dump(current);
+		print("\n");
 	}
 }
 
