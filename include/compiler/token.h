@@ -14,8 +14,7 @@
 	X(FN, "fn") \
 	X(RETURN, "return") \
 	X(FALSE, "false") \
-	X(TRUE, "true") \
-	X(I32, "i32")
+	X(TRUE, "true")
 
 #define _TOKEN_SEPARATOR_LIST(X) \
 	_OP_LIST(X) \
