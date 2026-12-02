@@ -6,6 +6,7 @@
 typedef struct {
 	Allocator *allocator;
 	Dynlist(Node *) nodes;
+	u64 idx;
 } Parser;
 
 Parser *parser_create(Allocator *allocator);

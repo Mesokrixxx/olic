@@ -3,6 +3,12 @@
 #include "shic/types/any.h"
 #include "compiler/op.h"
 
+#define _TOKEN_LIST(X) \
+	X(EOF, "eof") \
+	X(NEWLINE, "newline") \
+	X(IDENT, "ident") \
+	X(VALUE, "value")
+
 #define _TOKEN_KEYWORD_LIST(X) \
 	X(LET, "let") \
 	X(FN, "fn") \
@@ -21,15 +27,14 @@
 	X(COMMA, ",")
 
 typedef enum : u8 {
-	TOKEN_EOF,
-	TOKEN_NEWLINE,
-	TOKEN_IDENT,
-	TOKEN_VALUE,
 #define X(name, _) CONCAT(TOKEN_, name),
+	_TOKEN_LIST(X)
 	_TOKEN_KEYWORD_START,
 	_TOKEN_KEYWORD_LIST(X)
+	_TOKEN_KEYWORD_END,
 	_TOKEN_SEPARATOR_START,
 	_TOKEN_SEPARATOR_LIST(X)
+	_TOKEN_SEPARATOR_END,
 #undef X
 } TokenKind;
 
@@ -51,3 +56,4 @@ void token_kindDump(const Token *tok);
 void token_infoDump(const Token *tok);
 TokenKind token_keywordGet(const StringView sv);
 TokenKind token_seperatorGet(const char *cstr, const char **endptr);
+StringView token_kindSV(TokenKind kind);

@@ -3,32 +3,29 @@
 #include "shic/debug/assert.h"
 #include <string.h>
 
+const StringView TOKEN_KIND_SVS[] = {
+#define X(ename, name) [CONCAT(TOKEN_, ename)] = STRINGVIEW(name),
+	_TOKEN_LIST(X)
+	_TOKEN_SEPARATOR_LIST(X)
+	_TOKEN_KEYWORD_LIST(X)
+#undef X
+};
+
 void token_kindDump(const Token *tok) {
+	print("{}", token_kindSV(tok->kind));
+
 	switch (tok->kind) {
-		case (TOKEN_EOF):
-			print("EOF");
-			break ;
-
-		case (TOKEN_NEWLINE):
-			print("NL");
-			break ;
-
 		case (TOKEN_IDENT):
-			print("ident:{}", tok->ident);
+			print(":{}", tok->ident);
 			break ;
 
 		case (TOKEN_VALUE):
-			print("value:{}:{}", 
+			print(":{}:{}", 
 				tok->value, any_kindSV(tok->value));
 			break ;
 
-#define X(ename, name) case (CONCAT(TOKEN_, ename)): print("{}", name); break ;
-		_TOKEN_KEYWORD_LIST(X)
-		_TOKEN_SEPARATOR_LIST(X)
-#undef X
-
 		default:
-			unreachable();
+			break ;
 	}
 }
 
@@ -42,41 +39,33 @@ void token_infoDump(const Token *tok) {
 }
 
 TokenKind token_keywordGet(const StringView sv) {
-	const StringView TOKEN_KEYWORD_SVS[] = {
-#define X(_, name) STRINGVIEW(name),
-		_TOKEN_KEYWORD_LIST(X)
-#undef X
-	};
-
-	for (u64 i = 0; i < ARRAY_SIZE(TOKEN_KEYWORD_SVS); i++) {
-		if (stringview_eq(TOKEN_KEYWORD_SVS[i], sv))
-			return _TOKEN_KEYWORD_START + i + 1;
+	for (u64 i = _TOKEN_KEYWORD_START + 1; i < _TOKEN_KEYWORD_END; i++) {
+		if (stringview_eq(TOKEN_KIND_SVS[i], sv))
+			return i;
 	}
 
 	return TOKEN_EOF;
 }
 
 TokenKind token_seperatorGet(const char *cstr, const char **endptr) {
-	const StringView TOKEN_SEPARATOR_SVS[] = {
-#define X(_, name) STRINGVIEW(name),
-		_TOKEN_SEPARATOR_LIST(X)
-#undef X
-	};
-
-	for (u64 i = 0; i < ARRAY_SIZE(TOKEN_SEPARATOR_SVS); i++) {
-		const StringView current = TOKEN_SEPARATOR_SVS[i];
+	for (u64 i = _TOKEN_SEPARATOR_START + 1; i < _TOKEN_SEPARATOR_END; i++) {
+		const StringView current = TOKEN_KIND_SVS[i];
 
 		if (current.len >= 1) {
 			if (strncmp(cstr, current.str, current.len))
 				continue ;
 		}
-		else if (*current.str != *cstr)
+		else if (!current.str || *current.str != *cstr)
 			continue ;
 
 		if (endptr)
 			*endptr = cstr + current.len;
-		return _TOKEN_SEPARATOR_START + i + 1;
+		return i;
 	}
 
 	return TOKEN_EOF;
+}
+
+StringView token_kindSV(TokenKind kind) {
+	return TOKEN_KIND_SVS[kind];
 }
