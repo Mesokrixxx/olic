@@ -30,8 +30,6 @@ void token_kindDump(const Token *tok) {
 }
 
 void token_infoDump(const Token *tok) {
-	if (tok->kind == TOKEN_NEWLINE || tok->kind == TOKEN_EOF)
-		return ;
 	print("{} | {}\n{} | {t' '{}}^{t'~'{}}\n",
 		tok->info.line, tok->info.lineSV,
 		tok->info.line, tok->info.offset, 

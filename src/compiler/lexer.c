@@ -41,7 +41,7 @@ bool lexer_tokenize(Lexer *lexer, const File *file, const char *filePath) {
 		Token tok = { .info = info };
 
 		if (c == '\n') {
-			tok = (Token){ .kind = TOKEN_NEWLINE };
+			tok.kind = TOKEN_NEWLINE;
 			i++;
 			info.line++;
 			info.lineSV = getLine(content + i);
@@ -179,7 +179,8 @@ bool lexer_tokenize(Lexer *lexer, const File *file, const char *filePath) {
 
 		dynlist_pushBack(&lexer->tokens, &tok);
 	}
-	dynlist_pushBack(&lexer->tokens, &(Token){ .kind = TOKEN_EOF });
+	info.offset = info.lineSV.len;
+	dynlist_pushBack(&lexer->tokens, (&(Token){ .kind = TOKEN_EOF, .info = info }));
 	return true;
 }
 
