@@ -1,7 +1,6 @@
 #pragma once
 
 #include "shic/types/any.h"
-#include "compiler/op.h"
 
 #define _TOKEN_LIST(X) \
 	X(EOF, "eof") \
@@ -17,7 +16,11 @@
 	X(TRUE, "true")
 
 #define _TOKEN_SEPARATOR_LIST(X) \
-	_OP_LIST(X) \
+	X(ASSIGN, "=") \
+	X(ADD, "+") \
+	X(SUB, "-") \
+	X(STAR, "*") \
+	X(SLASH, "/") \
 	X(COLON, ":") \
 	X(LPAREN, "(") \
 	X(RPAREN, ")") \
