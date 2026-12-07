@@ -2,18 +2,20 @@
 
 #include "shic/types/any.h"
 #include "shic/container/dynlist.h"
-#include "compiler/op.h"
+#include "compiler/token.h"
 
 typedef enum : u8 {
 	NODE_INVALID,
 	NODE_FN,
 	NODE_ARG,
 	NODE_BLOCK,
+	NODE_LET,
 	NODE_RETURN,
 	NODE_BINARY,
 	NODE_LUNARY,
 	NODE_RUNARY,
 	NODE_TYPE,
+	NODE_VAR,
 	NODE_VALUE,
 } NodeKind;
 
@@ -36,22 +38,28 @@ typedef struct {
 } NodeBlock;
 
 typedef struct {
+	StringView declName;
+	Node *type;
+	Node *expr;
+} NodeLet;
+
+typedef struct {
 	Node *value;
 } NodeReturn;
 
 typedef struct {
-	Op op;
+	TokenKind op;
 	Node *left;
 	Node *right;
 } NodeBinary;
 
 typedef struct {
-	Op op;
+	TokenKind op;
 	Node *expr;
 } NodeUnary;
 
 typedef struct {
-	AnyKind kind;
+	StringView name;
 } NodeType;
 
 typedef struct node {
@@ -61,10 +69,12 @@ typedef struct node {
 		NodeFn fn;
 		NodeArg arg;
 		NodeBlock block;
+		NodeLet let;
 		NodeReturn ret;
 		NodeBinary binary;
 		NodeUnary unary;
 		NodeType type;
+		StringView var;
 		Any value;
 	};
 } Node;

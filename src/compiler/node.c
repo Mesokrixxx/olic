@@ -58,6 +58,13 @@ void node_dump(const Node *node) {
 			print("}");
 			break ;
 
+		case (NODE_LET):
+			print("let {}: ", node->let.declName);
+			node_dump(node->let.type);
+			print(" = ");
+			node_dump(node->let.expr);
+			break ;
+
 		case (NODE_RETURN):
 			print("return ");
 			node_dump(node->ret.value);
@@ -66,13 +73,13 @@ void node_dump(const Node *node) {
 		case (NODE_BINARY):
 			print("(");
 			node_dump(node->binary.left);
-			print(") {} (", op_sv(node->binary.op));
+			print(") {} (", token_kindSV(node->binary.op));
 			node_dump(node->binary.right);
 			print(")");
 			break ;
 
 		case (NODE_LUNARY):
-			print("{}(", op_sv(node->unary.op));
+			print("{}(", token_kindSV(node->unary.op));
 			node_dump(node->unary.expr);
 			print(")");
 			break ;
@@ -84,9 +91,13 @@ void node_dump(const Node *node) {
 			break ;
 
 		case (NODE_TYPE):
-			print("{}", any_kindSV((Any){ .kind = node->type.kind }));
+			print("{}", node->type.name);
 			break ;
 
+		case (NODE_VAR):
+			print("{}", node->var);
+			break ;
+			
 		case (NODE_VALUE):
 			print("{}", node->value);
 			break ;
@@ -117,6 +128,11 @@ void node_destroy(Node *node) {
 				node_destroy(*it.elem);
 			break ;
 
+		case (NODE_LET):
+			node_destroy(node->let.type);
+			node_destroy(node->let.expr);
+			break ;
+
 		case (NODE_RETURN):
 			node_destroy(node->ret.value);
 			break ;
@@ -132,11 +148,12 @@ void node_destroy(Node *node) {
 			break ;
 
 		case (NODE_TYPE):
+		case (NODE_VAR):
 		case (NODE_VALUE):
 			break ;
 
 		default:
-			break ;
+			unreachable();
 	}
 	allocator_free(node->allocator, node);
 }
