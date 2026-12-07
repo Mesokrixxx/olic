@@ -8,3 +8,5 @@ olic.pdb
 include/shic
 lib/shic.lib
 lib/libshic.a
+
+.vscode
