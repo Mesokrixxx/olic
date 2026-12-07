@@ -11,6 +11,7 @@ typedef enum : u8 {
 	NODE_BLOCK,
 	NODE_LET,
 	NODE_RETURN,
+	NODE_CALL,
 	NODE_BINARY,
 	NODE_LUNARY,
 	NODE_RUNARY,
@@ -48,6 +49,11 @@ typedef struct {
 } NodeReturn;
 
 typedef struct {
+	Node *caller;
+	Dynlist(Node *) args;
+} NodeCall;
+
+typedef struct {
 	TokenKind op;
 	Node *left;
 	Node *right;
@@ -71,6 +77,7 @@ typedef struct node {
 		NodeBlock block;
 		NodeLet let;
 		NodeReturn ret;
+		NodeCall call;
 		NodeBinary binary;
 		NodeUnary unary;
 		NodeType type;
@@ -81,4 +88,5 @@ typedef struct node {
 
 Node *node_create(Allocator *allocator, NodeKind kind);
 void node_dump(const Node *node);
+void node_destroyInner(Node *node);
 void node_destroy(Node *node);

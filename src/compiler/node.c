@@ -18,6 +18,10 @@ Node *node_create(Allocator *allocator, NodeKind kind) {
 			dynlist_init(allocator, &node->block.nodes);
 			break ;
 
+		case (NODE_CALL):
+			dynlist_init(allocator, &node->call.args);
+			break ;
+
 		default: 
 			break ;
 	}
@@ -26,6 +30,7 @@ Node *node_create(Allocator *allocator, NodeKind kind) {
 
 void node_dump(const Node *node) {
 	switch (node->kind) {
+
 		case (NODE_FN):
 			print("fn {}(", node->fn.name);
 			dynlist_forEach(node->fn.args, it) {
@@ -70,6 +75,19 @@ void node_dump(const Node *node) {
 			node_dump(node->ret.value);
 			break ;
 
+		case (NODE_CALL):
+			node_dump(node->call.caller);
+			print("(");
+			dynlist_forEach(node->call.args, it) {
+				const Node *current = *it.elem;
+
+				node_dump(current);
+				if (it.idx + 1 != it.end)
+					print(", ");
+			}
+			print(")");
+			break ;
+
 		case (NODE_BINARY):
 			print("(");
 			node_dump(node->binary.left);
@@ -107,9 +125,7 @@ void node_dump(const Node *node) {
 	}
 }
 
-void node_destroy(Node *node) {
-	if (!node)
-		return ;
+void node_destroyInner(Node *node) {
 	switch (node->kind) {
 		case (NODE_FN):
 			dynlist_forEach(node->fn.args, it)
@@ -137,6 +153,13 @@ void node_destroy(Node *node) {
 			node_destroy(node->ret.value);
 			break ;
 
+		case (NODE_CALL):
+			node_destroy(node->call.caller);
+			dynlist_forEach(node->call.args, it)
+				node_destroy(*it.elem);
+			dynlist_destroy(node->call.args);
+			break ;
+
 		case (NODE_BINARY):
 			node_destroy(node->binary.left);
 			node_destroy(node->binary.right);
@@ -155,5 +178,11 @@ void node_destroy(Node *node) {
 		default:
 			break ;
 	}
+}
+
+void node_destroy(Node *node) {
+	if (!node)
+		return ;
+	node_destroyInner(node);
 	allocator_free(node->allocator, node);
 }
