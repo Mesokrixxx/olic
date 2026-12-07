@@ -153,7 +153,7 @@ void node_destroy(Node *node) {
 			break ;
 
 		default:
-			unreachable();
+			break ;
 	}
 	allocator_free(node->allocator, node);
 }
