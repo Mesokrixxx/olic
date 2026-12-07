@@ -1,4 +1,5 @@
 #include "compiler/parser.h"
+#include "compiler/bindingpower.h"
 #include "shic/debug/log.h"
 #include "shic/io/print.h"
 
@@ -27,10 +28,251 @@ static bool skip(Parser *parser) {
 	return parser->idx++, true;
 }
 
+static Node *handleExpression(Parser *parser, const Lexer *lexer, const char *filePath);
+
+static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath, Node *dest, u8 minBp) {
+	const Token *tok = consume(parser, lexer);
+
+	Node lnode = { .allocator = dest->allocator };
+	switch (tok->kind) {
+		case (TOKEN_VALUE):
+			lnode.kind = NODE_VALUE;
+			lnode.value = tok->value;
+			break ;
+
+		case (TOKEN_IDENT):
+			lnode.kind = NODE_VAR;
+			lnode.var = tok->ident;
+			break ;
+
+		case (TOKEN_LPAREN):
+			if (!prattParse(parser, lexer, filePath, &lnode, 0))
+				return false;
+			if (!expect(parser, lexer, TOKEN_RPAREN, filePath)) {
+				node_destroyInner(&lnode);
+				return false;
+			}
+			break ;
+
+		default:
+			error("[{}] expected expression", filePath);
+			token_infoDump(tok);
+			return false;
+	}
+
+	while (true) {
+		TokenKind op = peek(parser, lexer);
+		if (op == TOKEN_EOF || op == TOKEN_NEWLINE || op == TOKEN_RPAREN || op == TOKEN_COMMA)
+			break ;
+
+		if (op == TOKEN_LPAREN) {
+			Node *lnode_ptr = node_create(dest->allocator, lnode.kind);
+
+			*lnode_ptr = lnode;
+			lnode = (Node){
+				.allocator = dest->allocator,
+				.kind = NODE_CALL,
+				.call = {
+					.caller = lnode_ptr
+				}
+			};
+			dynlist_init(dest->allocator, &lnode.call.args);
+			skip(parser);
+			if (peek(parser, lexer) != TOKEN_RPAREN) {
+				do {
+					Node *arg = handleExpression(parser, lexer, filePath);
+					if (!arg) {
+						node_destroy(arg);
+						node_destroyInner(&lnode);
+						return false;	
+					}
+					dynlist_pushBack(&lnode.call.args, &arg);
+				} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
+				if (!expect(parser, lexer, TOKEN_RPAREN, filePath)) {
+					node_destroyInner(&lnode);
+					return false;
+				}
+			}
+			else
+				skip(parser);
+			continue ;
+		}
+
+		BindingPower bp = bindingpower_infix(op);
+		if (!bp.left) {
+			error("[{}] unknown operator", filePath);
+			token_infoDump(consume(parser, lexer));
+			node_destroyInner(&lnode);
+			return false;
+		}
+
+		if (bp.left < minBp)
+			break ;
+
+		skip(parser);
+		
+		Node rnode = { .allocator = dest->allocator };
+		if (!prattParse(parser, lexer, filePath, &rnode, bp.right)) {
+			node_destroyInner(&lnode);
+			return false;
+		}
+
+		Node *lnode_ptr = node_create(parser->allocator, NODE_INVALID);
+		Node *rnode_ptr = node_create(parser->allocator, NODE_INVALID);
+
+		*lnode_ptr = lnode;
+		*rnode_ptr = rnode;
+		
+		lnode.kind = NODE_BINARY,
+		lnode.binary = (NodeBinary){
+			.op = op,
+			.left = lnode_ptr,
+			.right = rnode_ptr
+		};
+	}
+
+	*dest = lnode;
+	return true;
+}
+
+static Node *handleExpression(Parser *parser, const Lexer *lexer, const char *filePath) {
+	Node *node = node_create(parser->allocator, NODE_INVALID);
+
+	if (!prattParse(parser, lexer, filePath, node, 0)) {
+		node_destroy(node);
+		return nullptr;
+	}
+
+	return node;
+}
+
 static Node *handleType(Parser *parser, const Lexer *lexer, const char *filePath) {
 	Node *node = node_create(parser->allocator, NODE_TYPE);
 
+	const Token *tok = expect(parser, lexer, TOKEN_IDENT, filePath);
+	if (!tok) {
+		node_destroy(node);
+		return nullptr;
+	}
+
+	node->type.name = tok->ident;
 	return node;
+}
+
+static Node *handleArg(Parser *parser, const Lexer *lexer, const char *filePath) {
+	Node *node = node_create(parser->allocator, NODE_ARG);
+
+	const Token *tok = expect(parser, lexer, TOKEN_IDENT, filePath);
+	if (!tok) {
+		node_destroy(node);
+		return nullptr;
+	}
+
+	node->arg.name = tok->ident;
+
+	if (!expect(parser, lexer, TOKEN_COLON, filePath)) {
+		node_destroy(node);
+		return nullptr;
+	}
+
+	node->arg.type = handleType(parser, lexer, filePath);
+	if (!node->arg.type) {
+		node_destroy(node);
+		return nullptr;
+	}
+
+	return node;
+}
+
+static Node *handleLet(Parser *parser, const Lexer *lexer, const char *filePath) {
+	Node *node = node_create(parser->allocator, NODE_LET);
+
+	const Token *tok = expect(parser, lexer, TOKEN_IDENT, filePath);
+	if (!tok) {
+		node_destroy(node);
+		return nullptr;
+	}
+
+	node->let.declName = tok->ident;
+
+	tok = expect(parser, lexer, TOKEN_COLON, filePath);
+	if (!tok) {
+		node_destroy(node);
+		return nullptr;
+	}
+
+	node->let.type = handleType(parser, lexer, filePath);
+	if (!node->let.type) {
+		node_destroy(node);
+		return nullptr;
+	}
+
+	if (peek(parser, lexer) == TOKEN_ASSIGN) {
+		skip(parser);
+		node->let.expr = handleExpression(parser, lexer, filePath);
+		if (!node->let.expr) {
+			node_destroy(node);
+			return nullptr;
+		}
+	}
+
+	return node;
+}
+
+static Node *handleReturn(Parser *parser, const Lexer *lexer, const char *filePath) {
+	Node *node = node_create(parser->allocator, NODE_RETURN);
+
+	node->ret.value = handleExpression(parser, lexer, filePath);
+	if (!node->ret.value) {
+		node_destroy(node);
+		return nullptr;
+	}
+
+	return node;
+}
+
+static Node *handleBlock(Parser *parser, const Lexer *lexer, const char *filePath) {
+	Node *node = node_create(parser->allocator, NODE_BLOCK);
+
+	while (true) {
+		Node *innerNode = nullptr;
+		
+		switch (peek(parser, lexer)) {
+			case (TOKEN_RCBRACKET):
+				skip(parser);
+				return node;
+
+			case (TOKEN_EOF):
+				error("[{}] abrupt eof when parsing block", filePath);
+				token_infoDump(consume(parser, lexer));
+				break ;
+
+			case (TOKEN_NEWLINE):
+				skip(parser);
+				continue ;
+
+			case (TOKEN_RETURN):
+				skip(parser);
+				innerNode = handleReturn(parser, lexer, filePath);
+				break ;
+
+			case (TOKEN_LET):
+				skip(parser);
+				innerNode = handleLet(parser, lexer, filePath);
+				break ;
+
+			default:
+				innerNode = handleExpression(parser, lexer, filePath);
+				break ;
+		}
+
+		if (!innerNode) {
+			node_destroy(node);
+			return nullptr;
+		}
+
+		dynlist_pushBack(&node->block.nodes, &innerNode);
+	}
 }
 
 static Node *handleFn(Parser *parser, const Lexer *lexer, const char *filePath) {
@@ -49,10 +291,22 @@ static Node *handleFn(Parser *parser, const Lexer *lexer, const char *filePath) 
 		return nullptr;
 	}
 
-	if (!expect(parser, lexer, TOKEN_RPAREN, filePath)) {
-		node_destroy(node);
-		return nullptr;
+	if (peek(parser, lexer) != TOKEN_RPAREN) {
+		do {
+			Node *arg = handleArg(parser, lexer, filePath);
+			if (!arg) {
+				node_destroy(node);
+				return nullptr;
+			}
+			dynlist_pushBack(&node->fn.args, &arg);
+		} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
+		if (!expect(parser, lexer, TOKEN_RPAREN, filePath)) {
+			node_destroy(node);
+			return nullptr;
+		}
 	}
+	else
+		skip(parser);
 
 	if (!expect(parser, lexer, TOKEN_COLON, filePath)) {
 		node_destroy(node);
@@ -63,6 +317,15 @@ static Node *handleFn(Parser *parser, const Lexer *lexer, const char *filePath) 
 	if (!node->fn.returnType) {
 		node_destroy(node);
 		return nullptr;
+	}
+
+	if (peek(parser, lexer) == TOKEN_LCBRACKET) {
+		skip(parser);
+		node->fn.block = handleBlock(parser, lexer, filePath);
+		if (!node->fn.block) {
+			node_destroy(node);
+			return nullptr;
+		}
 	}
 
 	return node;
@@ -82,6 +345,11 @@ Parser *parser_create(Allocator *allocator) {
 }
 
 bool parser_parse(Parser *parser, const Lexer *lexer, const char *filePath) {
+	dynlist_forEach(parser->nodes, it)
+		node_destroy(*it.elem);
+	dynlist_clear(parser->nodes);
+	parser->idx = 0;
+
 	while (true) {
 		const Token *tok = consume(parser, lexer);
 		

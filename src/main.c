@@ -34,8 +34,8 @@ static bool compileFile(const char *inPath) {
 
 	if (!lexer_tokenize(lexer, file, inPath))
 		return false;
-	log("--- LEXER ---");
-	lexer_dump(lexer);
+	// log("--- LEXER ---");
+	// lexer_dump(lexer);
 
 	if (!parser_parse(parser, lexer, inPath))
 		return false;
@@ -46,13 +46,12 @@ static bool compileFile(const char *inPath) {
 }
 
 int main(int argc, char **argv) {
-	char *inFilePath = nullptr;
+	bool allOk = true;
 	
 	for (int i = 1; i < argc; i++) {
-		inFilePath = argv[i];
+		if (!compileFile(argv[i]))
+			allOk = false;
 	}
 
-	assert(inFilePath, 
-		"no input file");
-	return compileFile(inFilePath) ? 0 : 1;
+	return allOk ? 0 : 1;
 }
