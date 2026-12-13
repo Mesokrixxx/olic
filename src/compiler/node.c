@@ -112,6 +112,17 @@ void node_dump(const Node *node) {
 			print("{}", node->type.name);
 			break ;
 
+		case (NODE_CAST):
+			print("(");
+			node_dump(node->cast.expr);
+			print(" as ");
+			if (node->solvedType)
+				type_dump(node->solvedType);
+			else
+				node_dump(node->cast.type);
+			print(")");
+			break ;
+
 		case (NODE_VAR):
 			print("{}", node->var);
 			break ;
@@ -168,6 +179,11 @@ void node_destroyInner(Node *node) {
 		case (NODE_LUNARY):
 		case (NODE_RUNARY):
 			node_destroy(node->unary.expr);
+			break ;
+
+		case (NODE_CAST):
+			node_destroy(node->cast.expr);
+			node_destroy(node->cast.type);
 			break ;
 
 		case (NODE_TYPE):

@@ -3,6 +3,7 @@
 #include "shic/types/any.h"
 #include "shic/container/dynlist.h"
 #include "compiler/token.h"
+#include "compiler/type.h"
 
 typedef enum : u8 {
 	NODE_INVALID,
@@ -16,6 +17,7 @@ typedef enum : u8 {
 	NODE_LUNARY,
 	NODE_RUNARY,
 	NODE_TYPE,
+	NODE_CAST,
 	NODE_VAR,
 	NODE_VALUE,
 } NodeKind;
@@ -68,6 +70,11 @@ typedef struct {
 	StringView name;
 } NodeType;
 
+typedef struct {
+	Node *expr;
+	Node *type;
+} NodeCast;
+
 typedef struct node {
 	Allocator *allocator;
 	NodeKind kind;
@@ -81,9 +88,11 @@ typedef struct node {
 		NodeBinary binary;
 		NodeUnary unary;
 		NodeType type;
+		NodeCast cast;
 		StringView var;
 		Any value;
 	};
+	Type *solvedType;
 } Node;
 
 Node *node_create(Allocator *allocator, NodeKind kind);

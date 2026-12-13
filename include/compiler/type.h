@@ -1,0 +1,46 @@
+#pragma once
+
+#include "shic/types/any.h"
+#include "shic/container/dynlist.h"
+
+#define _TYPE_PRIMITIVE_LIST(X) \
+	X("i8", ANY_I8) \
+	X("i16", ANY_I16) \
+	X("i32", ANY_I32) \
+	X("i64", ANY_I64) \
+	X("u8", ANY_U8) \
+	X("u16", ANY_U16) \
+	X("u32", ANY_U32) \
+	X("u64", ANY_U64) \
+	X("f32", ANY_F32) \
+	X("f64", ANY_F64) \
+	X("char", ANY_CHAR) \
+	X("bool", ANY_BOOL)
+
+typedef enum {
+	TYPE_VOID,
+	TYPE_PRIMITIVE,
+	TYPE_FUNCTION
+} TypeKind;
+
+typedef struct type Type;
+
+typedef union {
+	AnyKind primitive;
+	struct { Type *retType; Dynlist(Type *) argTypes; } fn;
+} TypeDesc;
+
+struct type {
+	Allocator *allocator;
+	TypeKind kind;
+	TypeDesc desc;
+};
+
+Type *type_create(Allocator *allocator, TypeKind kind);
+bool type_eq(const Type *t1, const Type *t2);
+bool type_isSigned(const Type *t);
+bool type_isDecimal(const Type *t);
+bool type_castable(const Type *t1, const Type *t2);
+Type *type_common(Type *t1, Type *t2);
+void type_dump(const Type *t);
+void type_destroy(Type *type);

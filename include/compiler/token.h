@@ -13,7 +13,8 @@
 	X(FN, "fn") \
 	X(RETURN, "return") \
 	X(FALSE, "false") \
-	X(TRUE, "true")
+	X(TRUE, "true") \
+	X(AS, "as")
 
 #define _TOKEN_SEPARATOR_LIST(X) \
 	X(ASSIGN, "=") \

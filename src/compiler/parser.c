@@ -28,6 +28,7 @@ static bool skip(Parser *parser) {
 	return parser->idx++, true;
 }
 
+static Node *handleType(Parser *parser, const Lexer *lexer, const char *filePath);
 static Node *handleExpression(Parser *parser, const Lexer *lexer, const char *filePath);
 
 static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath, Node *dest, u8 minBp) {
@@ -95,6 +96,26 @@ static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath,
 			}
 			else
 				skip(parser);
+			continue ;
+		}
+
+		if (op == TOKEN_AS) {
+			skip(parser);
+
+			Node *type = handleType(parser, lexer, filePath);
+			if (!type) {
+				node_destroyInner(&lnode);
+				return false;
+			}
+
+			Node *lnode_ptr = node_create(dest->allocator, NODE_INVALID);
+			*lnode_ptr = lnode;
+
+			lnode.kind = NODE_CAST;
+			lnode.cast = (NodeCast){
+				.expr = lnode_ptr,
+				.type = type,
+			};
 			continue ;
 		}
 

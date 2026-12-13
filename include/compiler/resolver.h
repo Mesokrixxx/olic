@@ -1,0 +1,16 @@
+#pragma once
+
+#include "compiler/parser.h"
+#include "shic/container/map.h"
+#include "shic/memory/arena.h"
+
+typedef struct {
+	Allocator *allocator;
+	Arena *arena;
+	Map *types;
+	String tmpStringBuf;
+} Resolver;
+
+Resolver *resolver_create(Allocator *allocator);
+bool resolver_resolve(Resolver *resolver, Parser *parser, const char *filePath);
+void resolver_destroy(Resolver *resolver);

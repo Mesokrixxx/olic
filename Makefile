@@ -5,7 +5,10 @@ CFLAGS = -Wall -Wextra -std=c23 -Iinclude
 LDFLAGS = -Llib -lshic
 
 SRC += src/main.c
-SRC += src/compiler/token.c src/compiler/bindingpower.c src/compiler/node.c src/compiler/lexer.c src/compiler/parser.c
+SRC += src/compiler/token.c src/compiler/bindingpower.c src/compiler/node.c src/compiler/type.c
+SRC += src/compiler/lexer.c
+SRC += src/compiler/parser.c src/compiler/resolver.c
+SRC += src/compiler/ir.c
 
 DEBUG ?= 1
 ifeq ($(DEBUG),1)
@@ -31,6 +34,9 @@ else
 endif
 
 OBJ = $(SRC:.c=.o)
+
+CFLAGS += $(shell llvm-config --cflags)
+LDFLAGS += $(shell llvm-config --ldflags --libs)
 
 all: $(NAME)
 

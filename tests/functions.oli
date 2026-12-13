@@ -1,5 +1,5 @@
 
-fn add(a: i32, b: i32): i32 {
+fn add(a: f32, b: i8): f64 {
     return a + b
 }
 

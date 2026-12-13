@@ -1,0 +1,151 @@
+#include "compiler/type.h"
+#include "shic/debug/assert.h"
+#include "shic/io/print.h"
+
+static bool primitiveIsNumber(const Type *t) {
+	Any tmp = { .kind = t->desc.primitive };
+
+	return any_isNumber(tmp) || tmp.kind == ANY_CHAR || tmp.kind == ANY_BOOL;
+}
+
+Type *type_create(Allocator *allocator, TypeKind kind) {
+	Type *type = allocator_alloc(allocator, sizeof(Type));
+	*type = (Type){
+		.allocator = allocator,
+		.kind = kind,
+	};
+
+	switch (kind) {
+		case (TYPE_FUNCTION):
+			dynlist_init(allocator, &type->desc.fn.argTypes);
+			break ;
+
+		default:
+			break ;
+	}
+	return type;
+}
+
+bool type_isSigned(const Type *t) {
+	switch (t->kind) {
+		case (TYPE_PRIMITIVE):
+			return any_isSignedInt((Any){ .kind = t->desc.primitive });
+
+		default:
+			return false;
+	}
+}
+
+bool type_isDecimal(const Type *t) {
+	switch (t->kind) {
+		case (TYPE_PRIMITIVE):
+			return any_isDecimal((Any){ .kind = t->desc.primitive });
+
+		default:
+			return false;
+	}
+}
+
+bool type_eq(const Type *t1, const Type *t2) {
+	if (t1->kind != t2->kind)
+		return false;
+	switch (t1->kind) {
+		case (TYPE_PRIMITIVE):
+			return t1->desc.primitive == t2->desc.primitive;
+
+		case (TYPE_FUNCTION):
+			if (dynlist_size(t1->desc.fn.argTypes) != dynlist_size(t2->desc.fn.argTypes))
+				return false;
+			if (!type_eq(t1->desc.fn.retType, t2->desc.fn.retType))
+				return false;
+			dynlist_forEach(t1->desc.fn.argTypes, it) {
+				if (!type_eq(*it.elem, t2->desc.fn.argTypes[it.idx]))
+					return false;
+			}
+			return true;
+		
+		default:
+			return true;
+	}
+}
+
+bool type_castable(const Type *t1, const Type *t2) {
+	if (t1->kind == TYPE_PRIMITIVE && t2->kind == TYPE_PRIMITIVE)
+		return primitiveIsNumber(t1) && primitiveIsNumber(t2);	
+
+	return false;
+}
+
+Type *type_common(Type *t1, Type *t2) {
+	if (type_eq(t1, t2))
+		return t1;
+
+	if (!primitiveIsNumber(t1) || !primitiveIsNumber(t2))
+		return nullptr;
+
+	Any a1 = (Any){ .kind = t1->desc.primitive };
+	Any a2 = (Any){ .kind = t2->desc.primitive };
+	
+	u64 w1 = any_numberBitWidth(a1);
+	u64 w2 = any_numberBitWidth(a2);
+	
+	bool dec1 = any_isDecimal(a1);
+	bool dec2 = any_isDecimal(a2);
+
+	if (dec1 || dec2) {
+		if (dec1 && dec2)
+			return w1 > w2 ? t1 : t2;
+		return dec1 ? t1 : t2;
+	}
+
+	if (w1 != w2)
+		return w1 > w2 ? t1 : t2;
+
+	bool s1 = any_isSignedInt(a1);
+	bool s2 = any_isSignedInt(a2);
+	if (s1 != s2)
+		return s1 ? t1 : t2;
+
+	return t1;
+}
+
+void type_dump(const Type *t) {
+	switch (t->kind) {
+		case (TYPE_VOID):
+			print("none");
+			break ;
+
+		case (TYPE_PRIMITIVE):
+			print("{}", any_kindSV((Any){ .kind = t->desc.primitive }));
+			break ;
+
+		case (TYPE_FUNCTION):
+			print("fn(");
+			type_dump(t->desc.fn.retType);
+			print(")(");
+			dynlist_forEach(t->desc.fn.argTypes, it) {
+				type_dump(*it.elem);
+				if (it.idx + 1 < it.end)
+					print(", ");
+			}
+			print(")");
+			break ;
+
+		default:
+			unreachable();
+	}
+}
+
+void type_destroy(Type *type) {
+	if (!type)
+		return ;
+	switch (type->kind) {
+		case (TYPE_FUNCTION):
+			dynlist_destroy(type->desc.fn.argTypes);
+			break ;
+			
+		default:
+			break ;
+	}
+	allocator_free(type->allocator, type);
+}
