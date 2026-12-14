@@ -8,3 +8,4 @@ typedef struct {
 } BindingPower;
 
 BindingPower bindingpower_infix(TokenKind kind);
+BindingPower bindingpower_postfix(TokenKind kind);

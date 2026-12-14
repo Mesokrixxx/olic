@@ -306,7 +306,7 @@ static LLVMValueRef valueTranslate(IRContext *ctx, const Node *node, IRScope *sc
 	}
 }
 
-static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *scope, bool needVarAddr) {
+static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *scope, bool needAddr) {
 	switch (node->kind) {
 		case (NODE_FN):
 			LLVMTypeRef fnTref = typeGetRef(ctx, node->solvedType);			
@@ -396,6 +396,18 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 		case (NODE_RUNARY):
 			return runaryTranslate(ctx, node, scope);
 
+		case (NODE_ACCESS):
+			LLVMTypeRef elemTRef = typeGetStorageRef(ctx, node->solvedType);
+			LLVMValueRef fp = node_translate(ctx, node->access.from, scope, false);
+			LLVMValueRef data = LLVMBuildExtractValue(ctx->builder, fp, 0, "access.data");
+			LLVMValueRef index = node_translate(ctx, node->access.index, scope, false);
+
+			LLVMValueRef elemPtr = LLVMBuildGEP2(ctx->builder, elemTRef, data, &index, 1, "access.ptr");
+			
+			if (needAddr)
+				return elemPtr;
+			return LLVMBuildLoad2(ctx->builder, elemTRef, elemPtr, "access.elem");
+
 		case (NODE_CAST):
 			LLVMValueRef castExpr = node_translate(ctx, node->cast.expr, scope, false);
 		
@@ -433,7 +445,7 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 		case (NODE_VAR):
 			LLVMValueRef var = irscope_get(scope, node->var);
 			
-			if (needVarAddr)
+			if (needAddr || node->solvedType->kind == TYPE_FUNCTION)
 				return var;
 			return LLVMBuildLoad2(ctx->builder, typeGetStorageRef(ctx, node->solvedType), var, "load-tmp");
 

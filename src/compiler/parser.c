@@ -1,6 +1,6 @@
 #include "compiler/parser.h"
 #include "compiler/bindingpower.h"
-#include "shic/debug/log.h"
+#include "shic/debug/assert.h"
 #include "shic/io/print.h"
 
 static TokenKind peek(const Parser *parser, const Lexer *lexer) {
@@ -37,6 +37,61 @@ static bool isOpEndOfExpr(TokenKind op) {
 
 static Node *handleType(Parser *parser, const Lexer *lexer, const char *filePath);
 static Node *handleExpression(Parser *parser, const Lexer *lexer, const char *filePath);
+
+static bool parseRunary(Parser *parser, const Lexer *lexer, Node *dest, const char *filePath) {
+	const Token *tok = consume(parser, lexer);
+
+	switch (tok->kind) {
+		case (TOKEN_LPAREN):
+			Node *caller = node_create(dest->allocator, NODE_INVALID);
+
+			Dynlist(Node *) args;
+			dynlist_init(dest->allocator, &args);
+
+			*caller = *dest;
+			dest->kind = NODE_CALL;
+			dest->call = (NodeCall){
+				.caller = caller,
+				.args = args,
+			};
+
+			skip(parser);
+			if (peek(parser, lexer) != TOKEN_RPAREN) {
+				do {
+					Node *arg = handleExpression(parser, lexer, filePath);
+					if (!arg)
+						return false;	
+					dynlist_pushBack(&dest->call.args, &arg);
+				} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
+				if (!expect(parser, lexer, TOKEN_RPAREN, filePath))
+					return false;
+			}
+			else
+				skip(parser);
+			break ;
+
+		case (TOKEN_LBRACKET):
+			Node *from = node_create(dest->allocator, NODE_INVALID);
+
+			*from = *dest;
+			dest->kind = NODE_ACCESS;
+			dest->access = (NodeAccess){
+				.from = from,
+			};
+
+			dest->access.index = handleExpression(parser, lexer, filePath);
+			if (!dest->access.index)
+				return false;
+			if (!expect(parser, lexer, TOKEN_RBRACKET, filePath))
+				return false;
+			break ;
+
+		default:
+			unreachable();
+	}
+	
+	return true;
+}
 
 static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath, Node *dest, u8 minBp) {
 	const Token *tok = consume(parser, lexer);
@@ -106,36 +161,15 @@ static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath,
 		if (isOpEndOfExpr(op))
 			break ;
 
-		if (op == TOKEN_LPAREN) {
-			Node *lnode_ptr = node_create(dest->allocator, lnode.kind);
+		BindingPower bp = bindingpower_postfix(op);
+		if (bp.left) {
+			if (bp.left < minBp)
+				break ;
 
-			*lnode_ptr = lnode;
-			lnode = (Node){
-				.allocator = dest->allocator,
-				.kind = NODE_CALL,
-				.call = {
-					.caller = lnode_ptr
-				}
-			};
-			dynlist_init(dest->allocator, &lnode.call.args);
-			skip(parser);
-			if (peek(parser, lexer) != TOKEN_RPAREN) {
-				do {
-					Node *arg = handleExpression(parser, lexer, filePath);
-					if (!arg) {
-						node_destroy(arg);
-						node_destroyInner(&lnode);
-						return false;	
-					}
-					dynlist_pushBack(&lnode.call.args, &arg);
-				} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
-				if (!expect(parser, lexer, TOKEN_RPAREN, filePath)) {
-					node_destroyInner(&lnode);
-					return false;
-				}
+			if (!parseRunary(parser, lexer, &lnode, filePath)) {
+				node_destroyInner(&lnode);
+				return false;
 			}
-			else
-				skip(parser);
 			continue ;
 		}
 
@@ -159,7 +193,7 @@ static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath,
 			continue ;
 		}
 
-		BindingPower bp = bindingpower_infix(op);
+		bp = bindingpower_infix(op);
 		if (!bp.left) {
 			error("[{}] unknown operator", filePath);
 			token_infoDump(consume(parser, lexer));

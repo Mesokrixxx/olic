@@ -15,3 +15,13 @@ BindingPower bindingpower_infix(TokenKind kind) {
 		default: return BP(0, 0);
 	}
 }
+
+BindingPower bindingpower_postfix(TokenKind kind) {
+	switch (kind) {
+		case (TOKEN_LPAREN): return BP(100, 0);
+
+		case (TOKEN_LBRACKET): return BP(100, 0);
+
+		default: return BP(0, 0);
+	}
+}

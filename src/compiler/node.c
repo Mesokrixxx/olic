@@ -111,6 +111,13 @@ void node_dump(const Node *node) {
 			print("){}", node->unary.expr);
 			break ;
 
+		case (NODE_ACCESS):
+			node_dump(node->access.from);
+			print("[");
+			node_dump(node->access.index);
+			print("]");
+			break ;
+
 		case (NODE_TYPE):
 			switch (node->type.kind) {
 				case (NODETYPE_DIRECT):
@@ -225,6 +232,11 @@ void node_destroyInner(Node *node) {
 		case (NODE_LUNARY):
 		case (NODE_RUNARY):
 			node_destroy(node->unary.expr);
+			break ;
+
+		case (NODE_ACCESS):
+			node_destroy(node->access.from);
+			node_destroy(node->access.index);
 			break ;
 
 		case (NODE_CAST):

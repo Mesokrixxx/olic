@@ -141,9 +141,12 @@ static bool addCastIfNeeded(Resolver *resolver, Node **node, Type *src, Type *ta
 
 	if (expr->kind == NODE_VALUE && expr->value.kind == NODEVALUE_DIRECT 
 			&& target->kind == TYPE_PRIMITIVE) {
-		expr->value.direct = any_numberCast(expr->value.direct, target->desc.primitive);
+		Any castedValue = any_numberCast(expr->value.direct, target->desc.primitive);
+		assert(castedValue.kind != ANY_UNKNOWN, "panic: {}: {}", 
+			any_kindSV(expr->value.direct), error_get());	
+
+		expr->value.direct = castedValue;
 		expr->solvedType = target;
-		assert(expr->value.direct.kind != ANY_UNKNOWN, "panic: {}", error_get());
 		return true;
 	}
 
@@ -313,6 +316,23 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 		case (NODE_LUNARY):
 		case (NODE_RUNARY):
 			return resolveUnary(resolver, node, scope, filePath);
+
+		case (NODE_ACCESS):
+			Type *fromType = resolveExpression(resolver, node->access.from, scope, filePath);
+			if (!fromType)
+				return nullptr;
+			if (fromType->kind != TYPE_ARRAY) {
+				error("[{}] accessing non-array type", filePath);
+				return nullptr;
+			}
+
+			Type *indexType = resolveExpression(resolver, node->access.index, scope, filePath);
+			if (!indexType)
+				return nullptr;
+			if (!addCastIfNeeded(resolver, &node->access.index, indexType, resolver->primitiveTypes[ANY_U64], filePath))
+				return nullptr;
+
+			return fromType->desc.array.elemType;
 
 		case (NODE_CAST):
 			Type *castType = typeFromNode(resolver, node->cast.type, filePath);

@@ -16,6 +16,7 @@ typedef enum : u8 {
 	NODE_BINARY,
 	NODE_LUNARY,
 	NODE_RUNARY,
+	NODE_ACCESS,
 	NODE_TYPE,
 	NODE_CAST,
 	NODE_VAR,
@@ -67,6 +68,11 @@ typedef struct {
 } NodeUnary;
 
 typedef struct {
+	Node *from;
+	Node *index;
+} NodeAccess;
+
+typedef struct {
 	enum {
 		NODETYPE_DIRECT,
 		NODETYPE_FN,
@@ -107,6 +113,7 @@ typedef struct node {
 		NodeCall call;
 		NodeBinary binary;
 		NodeUnary unary;
+		NodeAccess access;
 		NodeType type;
 		NodeCast cast;
 		StringView var;

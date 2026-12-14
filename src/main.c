@@ -43,8 +43,8 @@ static bool compileFile(const char *inPath) {
 
 	if (!parser_parse(parser, lexer, inPath))
 		return false;
-	// log("--- PARSER ---");
-	// parser_dump(parser);
+	log("--- PARSER ---");
+	parser_dump(parser);
 
 	if (!resolver_resolve(resolver, parser, inPath))
 		return false;
