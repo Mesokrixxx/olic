@@ -157,7 +157,156 @@ static bool typeIsFloat(LLVMTypeRef tref) {
 	return kind == LLVMFloatTypeKind || kind == LLVMDoubleTypeKind;
 }
 
-static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *scope, bool needAddr) {
+static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *scope, bool needAddr);
+
+static LLVMValueRef binaryTranslate(IRContext *ctx, const Node *node, IRScope *scope) {
+	LLVMValueRef lval = node_translate(ctx, node->binary.left, scope,  node->binary.op == TOKEN_ASSIGN);
+	LLVMValueRef rval = node_translate(ctx, node->binary.right, scope, false);
+
+	bool isDecimal = type_isDecimal(node->solvedType);
+	bool isSigned = type_isSigned(node->solvedType);
+
+	switch (node->binary.op) {
+		case (TOKEN_ADD):
+			if (isDecimal)
+				return LLVMBuildFAdd(ctx->builder, lval, rval, "fadd-tmp");
+			return LLVMBuildAdd(ctx->builder, lval, rval, "add-tmp");
+
+		case (TOKEN_SUB):
+			if (isDecimal)
+				return LLVMBuildFSub(ctx->builder, lval, rval, "fsub-tmp");
+			return LLVMBuildSub(ctx->builder, lval, rval, "sub-tmp");
+
+		case (TOKEN_STAR):
+			if (isDecimal)
+				return LLVMBuildFMul(ctx->builder, lval, rval, "fmul-tmp");
+			return LLVMBuildMul(ctx->builder, lval, rval, "mul-tmp");
+
+		case (TOKEN_SLASH):
+			if (isDecimal)
+				return LLVMBuildFDiv(ctx->builder, lval, rval, "fdiv-tmp");
+			else if (isSigned)
+				return LLVMBuildSDiv(ctx->builder, lval, rval, "sdiv-tmp");
+			return LLVMBuildUDiv(ctx->builder, lval, rval, "udiv-tmp");
+
+		case (TOKEN_ASSIGN):
+			LLVMBuildStore(ctx->builder, rval, lval);
+			return rval;
+
+		default:
+			unreachable();
+	}
+}
+
+static LLVMValueRef lunaryTranslate(IRContext *, const Node *node, IRScope *) {
+	switch (node->unary.op) {
+		default:
+			unreachable();
+	}
+}
+
+static LLVMValueRef runaryTranslate(IRContext *, const Node *node, IRScope *) {
+	switch (node->unary.op) {
+		default:
+			unreachable();
+	}
+}
+
+static LLVMValueRef fatPointerBuild(IRContext *ctx, Type *arrayType, LLVMValueRef data, u64 len) {
+	LLVMTypeRef fpType = typeGetRef(ctx, arrayType);
+	LLVMValueRef fp = 
+		LLVMBuildInsertValue(ctx->builder, LLVMGetUndef(fpType), data, 0, "fp");
+	return LLVMBuildInsertValue(
+		ctx->builder, fp,
+		LLVMConstInt(typeGetPrimitiveRef(ctx, ANY_U64), len, false), 1, "fp");
+}
+
+static LLVMValueRef valueDirectTranslate(IRContext *ctx, const Node *node) {
+	LLVMTypeRef directType = typeGetRef(ctx, node->solvedType);
+	Any direct = node->value.direct;
+
+	switch (direct.kind) {
+		case (ANY_I8):
+		case (ANY_I16):
+		case (ANY_I32):
+		case (ANY_I64):
+			return LLVMConstInt(directType, direct.signedInt, true);
+
+		case (ANY_BOOL):
+			return LLVMConstInt(directType, direct.boolean, false);
+
+		case (ANY_CHAR):
+			return LLVMConstInt(directType, direct.c, false);
+
+		case (ANY_U8):
+		case (ANY_U16):
+		case (ANY_U32):
+		case (ANY_U64):
+			return LLVMConstInt(directType, direct.unsignedInt, false);
+
+		case (ANY_F32):
+		case (ANY_F64):
+			return LLVMConstReal(directType, direct.decimal);
+
+		case (ANY_SV):
+			StringView sv = direct.sv;
+
+			LLVMValueRef stringRef = LLVMConstStringInContext(ctx->context, sv.str, sv.len, true);
+			LLVMValueRef stringGlob = LLVMAddGlobal(ctx->module, LLVMTypeOf(stringRef), ".str");
+
+			LLVMSetInitializer(stringGlob, stringRef);
+			LLVMSetGlobalConstant(stringGlob, true);
+
+			LLVMValueRef zero = LLVMConstInt(typeGetPrimitiveRef(ctx, ANY_U64), 0, false);
+			LLVMValueRef dataPtr = 
+				LLVMBuildInBoundsGEP2(
+					ctx->builder, 
+					LLVMTypeOf(stringRef), stringGlob, 
+					(LLVMValueRef[]){ zero, zero }, 2, 
+					"str.data");
+
+			return fatPointerBuild(ctx, node->solvedType, dataPtr, sv.len);
+		
+		default:
+			unreachable();
+	}
+}
+
+static LLVMValueRef valueArrayTranslate(IRContext *ctx, const Node *node, IRScope *scope) {
+	Dynlist(Node *) values = node->value.array.values;
+	u64 valuesCount = dynlist_size(values);
+	
+	Type *arrType = node->solvedType;
+	Type *elemType = arrType->desc.array.elemType;
+	
+	LLVMTypeRef elemTRef = typeGetRef(ctx, elemType);
+
+	LLVMValueRef size = LLVMConstInt(typeGetPrimitiveRef(ctx, ANY_U64), valuesCount, false);
+	LLVMValueRef alloca = LLVMBuildArrayAlloca(ctx->builder, elemTRef, size, "arr");
+
+	for (u64 i = 0; i < valuesCount; i++) {
+		LLVMValueRef elem = node_translate(ctx, values[i], scope, false);
+		LLVMValueRef idx = LLVMConstInt(typeGetPrimitiveRef(ctx, ANY_U64), i, false);
+		LLVMValueRef ptr = LLVMBuildInBoundsGEP2(ctx->builder, elemTRef, alloca, &idx, 1, "arr.elem");
+
+		LLVMBuildStore(ctx->builder, elem, ptr);
+	}
+	return fatPointerBuild(ctx, arrType, alloca, valuesCount);
+}
+
+static LLVMValueRef valueTranslate(IRContext *ctx, const Node *node, IRScope *scope) {
+	switch (node->value.kind) {				
+		case (NODEVALUE_DIRECT):
+			return valueDirectTranslate(ctx, node);
+
+		case (NODEVALUE_ARRAY):
+			return valueArrayTranslate(ctx, node, scope);
+
+		default: unreachable();
+	}
+}
+
+static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *scope, bool needVarAddr) {
 	switch (node->kind) {
 		case (NODE_FN):
 			LLVMTypeRef fnTref = typeGetRef(ctx, node->solvedType);			
@@ -239,54 +388,13 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 					"call-tmp");
 
 		case (NODE_BINARY):
-			LLVMValueRef lval = node_translate(ctx, node->binary.left, scope,  node->binary.op == TOKEN_ASSIGN);
-			LLVMValueRef rval = node_translate(ctx, node->binary.right, scope, false);
-
-			bool isDecimal = type_isDecimal(node->solvedType);
-			bool isSigned = type_isSigned(node->solvedType);
-
-			switch (node->binary.op) {
-				case (TOKEN_ADD):
-					if (isDecimal)
-						return LLVMBuildFAdd(ctx->builder, lval, rval, "fadd-tmp");
-					return LLVMBuildAdd(ctx->builder, lval, rval, "add-tmp");
-
-				case (TOKEN_SUB):
-					if (isDecimal)
-						return LLVMBuildFSub(ctx->builder, lval, rval, "fsub-tmp");
-					return LLVMBuildSub(ctx->builder, lval, rval, "sub-tmp");
-
-				case (TOKEN_STAR):
-					if (isDecimal)
-						return LLVMBuildFMul(ctx->builder, lval, rval, "fmul-tmp");
-					return LLVMBuildMul(ctx->builder, lval, rval, "mul-tmp");
-
-				case (TOKEN_SLASH):
-					if (isDecimal)
-						return LLVMBuildFDiv(ctx->builder, lval, rval, "fdiv-tmp");
-					else if (isSigned)
-						return LLVMBuildSDiv(ctx->builder, lval, rval, "sdiv-tmp");
-					return LLVMBuildUDiv(ctx->builder, lval, rval, "udiv-tmp");
-
-				case (TOKEN_ASSIGN):
-					LLVMBuildStore(ctx->builder, rval, lval);
-					return rval;
-
-				default:
-					unreachable();
-			}
+			return binaryTranslate(ctx, node, scope);
 
 		case (NODE_LUNARY):
-			switch (node->unary.op) {
-				default:
-					unreachable();
-			}
+			return lunaryTranslate(ctx, node, scope);
 
 		case (NODE_RUNARY):
-			switch (node->unary.op) {
-				default:
-					unreachable();
-			}
+			return runaryTranslate(ctx, node, scope);
 
 		case (NODE_CAST):
 			LLVMValueRef castExpr = node_translate(ctx, node->cast.expr, scope, false);
@@ -325,55 +433,12 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 		case (NODE_VAR):
 			LLVMValueRef var = irscope_get(scope, node->var);
 			
-			if (needAddr)
+			if (needVarAddr)
 				return var;
 			return LLVMBuildLoad2(ctx->builder, typeGetStorageRef(ctx, node->solvedType), var, "load-tmp");
 
 		case (NODE_VALUE):
-			LLVMTypeRef valueTypeRef = typeGetRef(ctx, node->solvedType);
-
-			switch (node->value.kind) {				
-				case (ANY_I8):
-				case (ANY_I16):
-				case (ANY_I32):
-				case (ANY_I64):
-					return LLVMConstInt(valueTypeRef, node->value.signedInt, true);
-
-				case (ANY_BOOL):
-					return LLVMConstInt(valueTypeRef, node->value.boolean, false);
-
-				case (ANY_CHAR):
-					return LLVMConstInt(valueTypeRef, node->value.c, false);
-
-				case (ANY_U8):
-				case (ANY_U16):
-				case (ANY_U32):
-				case (ANY_U64):
-					return LLVMConstInt(valueTypeRef, node->value.unsignedInt, false);
-
-				case (ANY_F32):
-				case (ANY_F64):
-					return LLVMConstReal(valueTypeRef, node->value.decimal);
-
-				case (ANY_SV):
-					StringView sv = node->value.sv;
-
-					LLVMValueRef stringRef = LLVMConstStringInContext(ctx->context, sv.str, sv.len, true);
-					LLVMValueRef stringGlob = LLVMAddGlobal(ctx->module, LLVMTypeOf(stringRef), ".str");
-
-					LLVMSetInitializer(stringGlob, stringRef);
-					LLVMSetGlobalConstant(stringGlob, true);
-
-					LLVMValueRef zero = LLVMConstInt(typeGetPrimitiveRef(ctx, ANY_U64), 0, false);
-					LLVMValueRef dataPtr = LLVMBuildInBoundsGEP2(ctx->builder, LLVMTypeOf(stringRef), stringGlob, (LLVMValueRef[]){ zero, zero }, 2, "str.data");
-					LLVMValueRef fatPointer = LLVMBuildInsertValue(ctx->builder, LLVMGetUndef(valueTypeRef), dataPtr, 0, "str");
-
-					fatPointer = LLVMBuildInsertValue(ctx->builder, fatPointer,
-						LLVMConstInt(typeGetPrimitiveRef(ctx, ANY_U64), sv.len, false), 1, "str");
-					return fatPointer;
-
-				default: unreachable();
-			}
+			return valueTranslate(ctx, node, scope);
 
 		default:
 			unreachable();

@@ -28,6 +28,13 @@ static bool skip(Parser *parser) {
 	return parser->idx++, true;
 }
 
+static bool isOpEndOfExpr(TokenKind op) {
+	return 
+		op == TOKEN_EOF || op == TOKEN_NEWLINE 
+		|| op == TOKEN_RPAREN || op == TOKEN_COMMA
+		|| op == TOKEN_RCBRACKET || op == TOKEN_RBRACKET;
+}
+
 static Node *handleType(Parser *parser, const Lexer *lexer, const char *filePath);
 static Node *handleExpression(Parser *parser, const Lexer *lexer, const char *filePath);
 
@@ -38,7 +45,10 @@ static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath,
 	switch (tok->kind) {
 		case (TOKEN_VALUE):
 			lnode.kind = NODE_VALUE;
-			lnode.value = tok->value;
+			lnode.value = (NodeValue){
+				.kind = NODEVALUE_DIRECT,
+				.direct = tok->value,
+			};
 			break ;
 
 		case (TOKEN_IDENT):
@@ -55,6 +65,36 @@ static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath,
 			}
 			break ;
 
+		case (TOKEN_LBRACKET):
+			Dynlist(Node *) values;
+			dynlist_init(parser->allocator, &values);
+
+			lnode.kind = NODE_VALUE;
+			lnode.value = (NodeValue){
+				.kind = NODEVALUE_ARRAY,
+				.array = {
+					.values = values,
+				}
+			};
+
+			if (peek(parser, lexer) != TOKEN_RBRACKET) {
+				do {
+					Node *value = handleExpression(parser, lexer, filePath);
+					if (!value) {
+						node_destroyInner(&lnode);
+						return false;
+					}
+					dynlist_pushBack(&lnode.value.array.values, &value);
+				} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
+				if (!expect(parser, lexer, TOKEN_RBRACKET, filePath)) {
+					node_destroyInner(&lnode);
+					return false;
+				}
+			}
+			else
+				skip(parser);
+			break ;
+
 		default:
 			error("[{}] expected expression", filePath);
 			token_infoDump(tok);
@@ -63,7 +103,7 @@ static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath,
 
 	while (true) {
 		TokenKind op = peek(parser, lexer);
-		if (op == TOKEN_EOF || op == TOKEN_NEWLINE || op == TOKEN_RPAREN || op == TOKEN_COMMA)
+		if (isOpEndOfExpr(op))
 			break ;
 
 		if (op == TOKEN_LPAREN) {

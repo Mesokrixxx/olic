@@ -155,7 +155,26 @@ void node_dump(const Node *node) {
 			break ;
 			
 		case (NODE_VALUE):
-			print("{}", node->value);
+			NodeValue nodevalue = node->value;
+
+			switch (nodevalue.kind) {
+				case (NODEVALUE_DIRECT):
+					print("{}", nodevalue.direct);
+					break ;
+
+				case (NODEVALUE_ARRAY):
+					print("[");
+					dynlist_forEach(nodevalue.array.values, it) {
+						node_dump(*it.elem);
+						if (it.idx + 1 < it.end)
+							print(", ");
+					}
+					print("]");
+					break ;
+
+				default:
+					unreachable();
+			}
 			break ;
 
 		default:
@@ -228,16 +247,24 @@ void node_destroyInner(Node *node) {
 					node_destroy(nodetype.array.elemType);
 					break ;
 
-				case (NODETYPE_DIRECT):
-					break;
-
 				default:
-					unreachable();
+					break ;
 			}
 			break ;
 
-		case (NODE_VAR):
 		case (NODE_VALUE):
+			NodeValue nodevalue = node->value;
+
+			switch (nodevalue.kind) {
+				case (NODEVALUE_ARRAY):
+					dynlist_forEach(nodevalue.array.values, it)
+						node_destroy(*it.elem);
+					dynlist_destroy(nodevalue.array.values);
+					break ;
+
+				default:
+					break ;
+			}
 			break ;
 
 		default:

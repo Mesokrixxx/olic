@@ -7,9 +7,11 @@ fn main(): i32 {
     let c: i8 = a + b as f32
 
     let d: char[] = "Hello"
-    let e: char[][]
+    let e: char[][] = ["yes", "no"]
     let f: fn(none)()
     let g: fn(i32)(i32) = tmp
+
+	let h: i32[] = [5, 5.0, 4645, 456454645454, 5.0f, 'a']
 
     return 0
 }

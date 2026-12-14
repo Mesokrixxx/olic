@@ -84,6 +84,17 @@ typedef struct {
 	Node *type;
 } NodeCast;
 
+typedef struct {
+	enum {
+		NODEVALUE_DIRECT,
+		NODEVALUE_ARRAY,
+	} kind;
+	union {
+		Any direct;
+		struct { Dynlist(Node *) values; } array;
+	};
+} NodeValue;
+
 typedef struct node {
 	Allocator *allocator;
 	NodeKind kind;
@@ -99,7 +110,7 @@ typedef struct node {
 		NodeType type;
 		NodeCast cast;
 		StringView var;
-		Any value;
+		NodeValue value;
 	};
 	Type *solvedType;
 } Node;

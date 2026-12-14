@@ -1,6 +1,7 @@
 #include "compiler/resolver.h"
 #include "shic/debug/assert.h"
 #include "shic/core/fnattrib.h"
+#include "shic/error/error.h"
 #include <ctype.h>
 
 typedef struct resolverScope {
@@ -138,29 +139,144 @@ static bool addCastIfNeeded(Resolver *resolver, Node **node, Type *src, Type *ta
 	if (type_eq(src, target))
 		return true;
 
+	if (expr->kind == NODE_VALUE && expr->value.kind == NODEVALUE_DIRECT 
+			&& target->kind == TYPE_PRIMITIVE) {
+		expr->value.direct = any_numberCast(expr->value.direct, target->desc.primitive);
+		expr->solvedType = target;
+		assert(expr->value.direct.kind != ANY_UNKNOWN, "panic: {}", error_get());
+		return true;
+	}
+
+	if (expr->kind == NODE_VALUE && expr->value.kind == NODEVALUE_ARRAY 
+			&& target->kind == TYPE_ARRAY) {
+		Type *targetElem = target->desc.array.elemType;
+
+		dynlist_forEach(expr->value.array.values, it) {
+			Node **elem = &expr->value.array.values[it.idx];
+			if (!addCastIfNeeded(resolver, elem, (*elem)->solvedType, targetElem, filePath))
+				return false;
+		}
+		expr->solvedType = target;
+		return true;
+	}
+
 	if (!type_castable(src, target)) {
 		error("[{}] canno't cast type", filePath);
 		return false;
 	}
 
-	if (expr->kind != NODE_VALUE) {
-		Node *cast = node_create(resolver->allocator, NODE_CAST);
+	Node *cast = node_create(resolver->allocator, NODE_CAST);
 
-		cast->cast.expr = expr;
-		cast->solvedType = target;
-		*node = cast;
-	}
-	else if (target->kind == TYPE_PRIMITIVE) {
-		expr->value = any_numberCast(expr->value, target->desc.primitive);
-		expr->solvedType = target;
-		assert(expr->value.kind != ANY_UNKNOWN, "panic");
-	}
-	else
-		abort("panic");
+	cast->cast.expr = expr;
+	cast->solvedType = target;
+	*node = cast;
 	return true;
 }
 
 static Type *resolveExpression(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath);
+
+static Type *resolveBinary(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
+	Type *lbvalType = resolveExpression(resolver, node->binary.left, scope, filePath);
+	if (!lbvalType)
+		return nullptr;
+
+	Type *rbvalType = resolveExpression(resolver, node->binary.right, scope, filePath);
+	if (!rbvalType)
+		return nullptr;
+
+	Type *binaryTypeRet;
+	switch (node->binary.op) {
+		case (TOKEN_ADD):
+		case (TOKEN_SUB):
+		case (TOKEN_STAR):
+		case (TOKEN_SLASH):
+			binaryTypeRet = type_common(lbvalType, rbvalType);
+			if (!binaryTypeRet) {
+				error("[{}] no common type for binary operation", filePath);
+				return nullptr;
+			}
+
+			if (!addCastIfNeeded(resolver, &node->binary.left, lbvalType, binaryTypeRet, filePath))
+				return nullptr;
+			if (!addCastIfNeeded(resolver, &node->binary.right, rbvalType, binaryTypeRet, filePath))
+				return nullptr;
+			break ;
+
+		case (TOKEN_ASSIGN):
+			binaryTypeRet = lbvalType;
+			if (!addCastIfNeeded(resolver, &node->binary.right, rbvalType, binaryTypeRet, filePath))
+				return nullptr;
+			break ;
+
+		default:
+			unreachable();
+	}
+	return binaryTypeRet;
+}
+
+static Type *resolveUnary(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
+	Type *unaryType = resolveExpression(resolver, node->unary.expr, scope, filePath);
+	if (!unaryType)
+		return nullptr;
+
+	Type *unaryTypeRet = unaryType;
+	switch (node->unary.op) {
+		default:
+			unreachable();
+	}
+	return unaryTypeRet;
+}
+
+static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
+	switch (node->value.kind) {
+		case (NODEVALUE_DIRECT):	
+			Any direct = node->value.direct;
+
+			switch (direct.kind) {
+				case (ANY_SV):
+					return type_array(allocator(resolver->arena), resolver->primitiveTypes[ANY_CHAR]);
+
+				default:
+					return resolver->primitiveTypes[direct.kind];
+			}
+
+		case (NODEVALUE_ARRAY):
+			Dynlist(Node *) values = node->value.array.values;
+			u64 count = dynlist_size(values);
+
+			if (!count) {
+				error("[{}] empty arrays are TODO", filePath);
+				return nullptr; // TODO empty arrays
+			}
+
+			Type *common = nullptr;
+			for (u64 i = 0; i < count; i++) {
+				Type *elemType = resolveExpression(resolver, values[i], scope, filePath);
+				if (!elemType)
+					return nullptr;
+
+				if (!common)
+					common = elemType;
+				else {
+					common = type_common(common, elemType);
+					if (!common) {
+						error("[{}] no common type for array elements", filePath);
+						return nullptr;
+					}
+				}
+			}
+
+			for (u64 i = 0; i < count; i++) {
+				if (!addCastIfNeeded(resolver, &values[i], values[i]->solvedType, common, filePath))
+					return nullptr;
+			}
+
+			return type_array(allocator(resolver->arena), common);
+
+		default:
+			unreachable();
+	}
+}
 
 static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
 	switch (node->kind) {
@@ -192,52 +308,11 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 			return callerType->desc.fn.retType;
 
 		case (NODE_BINARY):
-			Type *lbvalType = resolveExpression(resolver, node->binary.left, scope, filePath);
-			if (!lbvalType)
-				return nullptr;
-
-			Type *rbvalType = resolveExpression(resolver, node->binary.right, scope, filePath);
-			if (!rbvalType)
-				return nullptr;
-
-			Type *binaryTypeRet;
-			switch (node->binary.op) {
-				case (TOKEN_ADD):
-				case (TOKEN_SUB):
-				case (TOKEN_STAR):
-				case (TOKEN_SLASH):
-					binaryTypeRet = type_common(lbvalType, rbvalType);
-					if (!binaryTypeRet)
-						return nullptr;
-					if (!addCastIfNeeded(resolver, &node->binary.left, lbvalType, binaryTypeRet, filePath))
-						return nullptr;
-					if (!addCastIfNeeded(resolver, &node->binary.right, rbvalType, binaryTypeRet, filePath))
-						return nullptr;
-					break ;
-
-				case (TOKEN_ASSIGN):
-					binaryTypeRet = lbvalType;
-					if (!addCastIfNeeded(resolver, &node->binary.right, rbvalType, binaryTypeRet, filePath))
-						return nullptr;
-					break ;
-
-				default:
-					unreachable();
-			}
-			return binaryTypeRet;
+			return resolveBinary(resolver, node, scope, filePath);
 
 		case (NODE_LUNARY):
 		case (NODE_RUNARY):
-			Type *unaryType = resolveExpression(resolver, node->unary.expr, scope, filePath);
-			if (!unaryType)
-				return nullptr;
-
-			Type *unaryTypeRet = unaryType;
-			switch (node->unary.op) {
-				default:
-					unreachable();
-			}
-			return unaryTypeRet;
+			return resolveUnary(resolver, node, scope, filePath);
 
 		case (NODE_CAST):
 			Type *castType = typeFromNode(resolver, node->cast.type, filePath);
@@ -253,13 +328,7 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 			return scopeGet(scope, node, filePath);
 
 		case (NODE_VALUE):
-			switch (node->value.kind) {
-				case (ANY_SV):
-					return type_array(allocator(resolver->arena), resolver->primitiveTypes[ANY_CHAR]);
-
-				default:
-					return resolver->primitiveTypes[node->value.kind];
-			}
+			return resolveValue(resolver, node, scope, filePath);
 
 		default:
 			unreachable();
