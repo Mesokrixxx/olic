@@ -20,7 +20,8 @@
 typedef enum {
 	TYPE_VOID,
 	TYPE_PRIMITIVE,
-	TYPE_FUNCTION
+	TYPE_FUNCTION,
+	TYPE_ARRAY,
 } TypeKind;
 
 typedef struct type Type;
@@ -28,6 +29,7 @@ typedef struct type Type;
 typedef union {
 	AnyKind primitive;
 	struct { Type *retType; Dynlist(Type *) argTypes; } fn;
+	struct { Type *elemType; } array;
 } TypeDesc;
 
 struct type {
@@ -37,6 +39,9 @@ struct type {
 };
 
 Type *type_create(Allocator *allocator, TypeKind kind);
+Type *type_primitive(Allocator *allocator, AnyKind primitive);
+Type *type_function(Allocator *allocator, Type *retType);
+Type *type_array(Allocator *allocator, Type *elemType);
 bool type_eq(const Type *t1, const Type *t2);
 bool type_isSigned(const Type *t);
 bool type_isDecimal(const Type *t);

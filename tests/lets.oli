@@ -1,7 +1,15 @@
 
+fn tmp(a: i32): i32
+
 fn main(): i32 {
     let a: i8 = 0
     let b: char = '4'
     let c: i8 = a + b as f32
-	return 0
+
+    let d: char[] = "Hello"
+    let e: char[][]
+    let f: fn(none)()
+    let g: fn(i32)(i32) = tmp
+
+    return 0
 }

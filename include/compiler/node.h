@@ -67,7 +67,16 @@ typedef struct {
 } NodeUnary;
 
 typedef struct {
-	StringView name;
+	enum {
+		NODETYPE_NAME,
+		NODETYPE_FN,
+		NODETYPE_ARRAY,
+	} kind;
+	union {
+		StringView name;
+		struct { Node *retType; Dynlist(Node *) args; } fn;
+		struct { Node *elemType; } array;
+	};
 } NodeType;
 
 typedef struct {

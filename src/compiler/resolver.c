@@ -1,5 +1,6 @@
 #include "compiler/resolver.h"
 #include "shic/debug/assert.h"
+#include "shic/core/fnattrib.h"
 #include <ctype.h>
 
 typedef struct resolverScope {
@@ -59,17 +60,42 @@ static Type *scopeGet(ResolverScope *scope, const Node *node, const char *filePa
 }
 
 static Type *typeFromNode(Resolver *resolver, Node *node, const char *filePath) {
+	NodeType nodetype = node->type;
 	Type *type = nullptr;
 	
-	switch (node->kind) {
-		case (NODE_TYPE):
-			Type **cachedTypePtr = map_get(resolver->types, &node->type.name);
+	switch (nodetype.kind) {
+		case (NODETYPE_NAME):
+			Type **cachedTypePtr = map_get(resolver->types, &nodetype.name);
 			
 			if (!cachedTypePtr) {
-				error("[{}] undefined type", filePath);
-				return nullptr;
+				error("[{}] unknown type name '{}'", filePath, nodetype.name);
+				return nullptr;	
 			}
 			type = cachedTypePtr ? *cachedTypePtr : nullptr;
+			break ;
+
+		case (NODETYPE_FN):
+			Type *retType = typeFromNode(resolver, nodetype.fn.retType, filePath);
+			if (!retType)
+				return nullptr;
+
+			Type *fnType = type_function(allocator(resolver->arena), retType);
+			
+			dynlist_forEach(nodetype.fn.args, it) {
+				Type *argType = typeFromNode(resolver, *it.elem, filePath);
+
+				dynlist_pushBack(&fnType->desc.fn.argTypes, &argType);
+			}
+			
+			type = fnType;
+			break ;
+
+		case (NODETYPE_ARRAY):
+			Type *elemType = typeFromNode(resolver, nodetype.array.elemType, filePath);
+			if (!elemType)
+				return nullptr;
+
+			type = type_array(allocator(resolver->arena), elemType);
 			break ;
 
 		default:
@@ -83,20 +109,25 @@ static Type *typeFromNode(Resolver *resolver, Node *node, const char *filePath) 
 static void typesInit(Resolver *resolver) {
 	const struct {
 		StringView name;
-		TypeKind kind;
-		TypeDesc desc;
+		TypeKind typeKind;
 	} BUILTINS[] = {
-#define X(cstr, target) { .name = STRINGVIEW(cstr), .kind = TYPE_PRIMITIVE, .desc = { .primitive = target } },
-		_TYPE_PRIMITIVE_LIST(X)
-#undef X
-		{ .name = STRINGVIEW("none"), .kind = TYPE_VOID }
+		{ .name = STRINGVIEW("none"), .typeKind = TYPE_VOID },
 	};
-	
+
 	map_clear(resolver->types);
+
+#define X(cstr, target) do { \
+		Type *primitiveType = type_primitive(allocator(resolver->arena), target); \
+		StringView primitiveSv = STRINGVIEW(cstr); \
+		map_insert(resolver->types, &primitiveSv, &primitiveType); \
+		resolver->primitiveTypes[target] = primitiveType; \
+	} while (0);
+	_TYPE_PRIMITIVE_LIST(X)
+#undef X
+
 	for (u64 i = 0; i < ARRAY_SIZE(BUILTINS); i++) {
-		Type *type = 
-			type_create(allocator(resolver->arena), BUILTINS[i].kind);
-		type->desc = BUILTINS[i].desc;
+		Type *type = type_create(allocator(resolver->arena), BUILTINS[i].typeKind);
+
 		map_insert(resolver->types, &BUILTINS[i].name, &type);
 	}
 }
@@ -119,11 +150,13 @@ static bool addCastIfNeeded(Resolver *resolver, Node **node, Type *src, Type *ta
 		cast->solvedType = target;
 		*node = cast;
 	}
-	else {
+	else if (target->kind == TYPE_PRIMITIVE) {
 		expr->value = any_numberCast(expr->value, target->desc.primitive);
 		expr->solvedType = target;
 		assert(expr->value.kind != ANY_UNKNOWN, "panic");
 	}
+	else
+		abort("panic");
 	return true;
 }
 
@@ -220,16 +253,13 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 			return scopeGet(scope, node, filePath);
 
 		case (NODE_VALUE):
-			StringView valueTypeSv = 
-				any_kindSV(node->value);
-			
-			string_clear(resolver->tmpStringBuf);
-			string_appendCstr(&resolver->tmpStringBuf, valueTypeSv.str, valueTypeSv.len);
-			for (u64 i = 0; resolver->tmpStringBuf[i]; i++)
-				resolver->tmpStringBuf[i] = tolower(resolver->tmpStringBuf[i]);
+			switch (node->value.kind) {
+				case (ANY_SV):
+					return type_array(allocator(resolver->arena), resolver->primitiveTypes[ANY_CHAR]);
 
-			valueTypeSv = stringview(resolver->tmpStringBuf);
-			return *(Type **)map_get(resolver->types, &valueTypeSv);
+				default:
+					return resolver->primitiveTypes[node->value.kind];
+			}
 
 		default:
 			unreachable();
@@ -246,10 +276,10 @@ static Type *resolveExpression(Resolver *resolver, Node *node, ResolverScope *sc
 static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scope, Type *expectedReturnType, const char *filePath) {
 	switch (node->kind) {
 		case (NODE_FN):
-			Type *fnType = type_create(allocator(resolver->arena), TYPE_FUNCTION);
 			Type *fnRetType = typeFromNode(resolver, node->fn.returnType, filePath);
 			if (!fnRetType)
 				return false;
+			Type *fnType = type_function(allocator(resolver->arena), fnRetType);
 
 			fnType->desc.fn.retType = fnRetType;
 			
@@ -264,6 +294,7 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 					return false;
 				}
 
+				current->solvedType = argType;
 				dynlist_pushBack(&fnType->desc.fn.argTypes, &argType);
 				scopeAdd(argScope, current->arg.name, argType);
 			}

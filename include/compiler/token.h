@@ -27,6 +27,8 @@
 	X(RPAREN, ")") \
 	X(LCBRACKET, "{") \
 	X(RCBRACKET, "}") \
+	X(LBRACKET, "[") \
+	X(RBRACKET, "]") \
 	X(COMMA, ",")
 
 typedef enum : u8 {

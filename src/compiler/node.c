@@ -43,7 +43,8 @@ void node_dump(const Node *node) {
 			print("): ");
 			node_dump(node->fn.returnType);
 			print(" ");
-			node_dump(node->fn.block);
+			if (node->fn.block)
+				node_dump(node->fn.block);
 			break ;
 
 		case (NODE_ARG):
@@ -66,8 +67,10 @@ void node_dump(const Node *node) {
 		case (NODE_LET):
 			print("let {}: ", node->let.declName);
 			node_dump(node->let.type);
-			print(" = ");
-			node_dump(node->let.expr);
+			if (node->let.expr) {
+				print(" = ");
+				node_dump(node->let.expr);
+			}
 			break ;
 
 		case (NODE_RETURN):
@@ -109,7 +112,31 @@ void node_dump(const Node *node) {
 			break ;
 
 		case (NODE_TYPE):
-			print("{}", node->type.name);
+			switch (node->type.kind) {
+				case (NODETYPE_NAME):
+					print("{}", node->type.name);
+					break ;
+
+				case (NODETYPE_FN):
+					print("fn(");
+					node_dump(node->type.fn.retType);
+					print(")(");
+					dynlist_forEach(node->type.fn.args, it) {
+						node_dump(*it.elem);
+						if (it.idx + 1 < it.end)
+							print(", ");
+					}
+					print(")");
+					break ;
+				
+				case (NODETYPE_ARRAY):
+					node_dump(node->type.array.elemType);
+					print("[]");
+					break ;
+
+				default:
+					unreachable();
+			}
 			break ;
 
 		case (NODE_CAST):
@@ -187,6 +214,28 @@ void node_destroyInner(Node *node) {
 			break ;
 
 		case (NODE_TYPE):
+			NodeType nodetype = node->type;
+
+			switch (nodetype.kind) {
+				case (NODETYPE_FN):
+					node_destroy(nodetype.fn.retType);
+					dynlist_forEach(nodetype.fn.args, it)
+						node_destroy(*it.elem);
+					dynlist_destroy(nodetype.fn.args);
+					break ;
+
+				case (NODETYPE_ARRAY):
+					node_destroy(nodetype.array.elemType);
+					break ;
+
+				case (NODETYPE_NAME):
+					break;
+
+				default:
+					unreachable();
+			}
+			break ;
+
 		case (NODE_VAR):
 		case (NODE_VALUE):
 			break ;

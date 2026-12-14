@@ -3,7 +3,9 @@
 #include "shic/io/print.h"
 
 static bool primitiveIsNumber(const Type *t) {
-	Any tmp = { .kind = t->desc.primitive };
+	Any tmp = { 
+		.kind = t->desc.primitive 
+	};
 
 	return any_isNumber(tmp) || tmp.kind == ANY_CHAR || tmp.kind == ANY_BOOL;
 }
@@ -23,6 +25,27 @@ Type *type_create(Allocator *allocator, TypeKind kind) {
 		default:
 			break ;
 	}
+	return type;
+}
+
+Type *type_primitive(Allocator *allocator, AnyKind primitive) {
+	Type *type = 
+		type_create(allocator, TYPE_PRIMITIVE);
+	type->desc.primitive = primitive;
+	return type;
+}
+
+Type *type_function(Allocator *allocator, Type *retType) {
+	Type *type = 
+		type_create(allocator, TYPE_FUNCTION);
+	type->desc.fn.retType = retType;
+	return type;
+}
+
+Type *type_array(Allocator *allocator, Type *elemKind) {
+	Type *type =
+		type_create(allocator, TYPE_ARRAY);
+	type->desc.array.elemType = elemKind;
 	return type;
 }
 
@@ -63,6 +86,9 @@ bool type_eq(const Type *t1, const Type *t2) {
 					return false;
 			}
 			return true;
+
+		case (TYPE_ARRAY):
+			return type_eq(t1->desc.array.elemType, t2->desc.array.elemType);
 		
 		default:
 			return true;
@@ -71,7 +97,10 @@ bool type_eq(const Type *t1, const Type *t2) {
 
 bool type_castable(const Type *t1, const Type *t2) {
 	if (t1->kind == TYPE_PRIMITIVE && t2->kind == TYPE_PRIMITIVE)
-		return primitiveIsNumber(t1) && primitiveIsNumber(t2);	
+		return primitiveIsNumber(t1) && primitiveIsNumber(t2);
+
+	if (t1->kind == TYPE_ARRAY && t2->kind == TYPE_ARRAY)
+		return type_eq(t1->desc.array.elemType, t2->desc.array.elemType);
 
 	return false;
 }
@@ -79,6 +108,9 @@ bool type_castable(const Type *t1, const Type *t2) {
 Type *type_common(Type *t1, Type *t2) {
 	if (type_eq(t1, t2))
 		return t1;
+
+	if (t1->kind != TYPE_PRIMITIVE || t2->kind != TYPE_PRIMITIVE)
+		return nullptr;
 
 	if (!primitiveIsNumber(t1) || !primitiveIsNumber(t2))
 		return nullptr;
@@ -129,6 +161,11 @@ void type_dump(const Type *t) {
 					print(", ");
 			}
 			print(")");
+			break ;
+
+		case (TYPE_ARRAY):
+			type_dump(t->desc.array.elemType);
+			print("[]");
 			break ;
 
 		default:

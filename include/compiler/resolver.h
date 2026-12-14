@@ -7,6 +7,7 @@
 typedef struct {
 	Allocator *allocator;
 	Arena *arena;
+	Type *primitiveTypes[_ANYKIND_COUNT];
 	Map *types;
 	String tmpStringBuf;
 } Resolver;

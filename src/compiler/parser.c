@@ -167,16 +167,99 @@ static Node *handleExpression(Parser *parser, const Lexer *lexer, const char *fi
 	return node;
 }
 
+static Node *handleType(Parser *parser, const Lexer *lexer, const char *filePath);
+
+static bool handleTypeDirectOrArray(Parser *parser, const Lexer *lexer, Node *dst, const char *filePath) {
+	const Token *tok = consume(parser, lexer);
+
+	dst->type = (NodeType){
+		.kind = NODETYPE_NAME,
+		.name = tok->ident,
+	};
+
+	while (peek(parser, lexer) == TOKEN_LBRACKET) {
+		skip(parser);
+		if (!expect(parser, lexer, TOKEN_RBRACKET, filePath))
+			return false;
+		
+		Node *node = 
+			node_create(parser->allocator, NODE_TYPE);
+		*node = *dst;
+		dst->type = (NodeType){
+			.kind = NODETYPE_ARRAY,
+			.array = {
+				.elemType = node,
+			}
+		};
+	}
+	return true;
+}
+
+static bool handleTypeFn(Parser *parser, const Lexer *lexer, Node *dst, const char *filePath) {
+	Dynlist(Node *) fnArgs;
+	dynlist_init(parser->allocator, &fnArgs);
+
+	dst->type = (NodeType){
+		.kind = NODETYPE_FN,
+		.fn = {
+			.args = fnArgs,
+		}
+	};
+
+	if (!expect(parser, lexer, TOKEN_LPAREN, filePath))
+		return false;
+	
+	dst->type.fn.retType = handleType(parser, lexer, filePath);
+	if (!dst->type.fn.retType)
+		return false;
+
+	if (!expect(parser, lexer, TOKEN_RPAREN, filePath))
+		return false;
+	
+	if (!expect(parser, lexer, TOKEN_LPAREN, filePath))
+		return false;
+
+	if (peek(parser, lexer) != TOKEN_RPAREN) {
+		do {
+			Node *argType = handleType(parser, lexer, filePath);
+			if (!argType)
+				return false;
+			dynlist_pushBack(&dst->type.fn.args, &argType);
+		} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
+		if (!expect(parser, lexer, TOKEN_RPAREN, filePath))
+			return false;
+	}
+	else
+		skip(parser);
+	return true;
+}
+
 static Node *handleType(Parser *parser, const Lexer *lexer, const char *filePath) {
 	Node *node = node_create(parser->allocator, NODE_TYPE);
 
-	const Token *tok = expect(parser, lexer, TOKEN_IDENT, filePath);
-	if (!tok) {
-		node_destroy(node);
-		return nullptr;
+	switch (peek(parser, lexer)) {
+		case (TOKEN_IDENT):
+			if (!handleTypeDirectOrArray(parser, lexer, node, filePath)) {
+				node_destroy(node);
+				return nullptr;
+			}
+			break ;
+
+		case (TOKEN_FN):
+			skip(parser);
+			if (!handleTypeFn(parser, lexer, node, filePath)) {
+				node_destroy(node);
+				return nullptr;
+			}
+			break ;
+
+		default:
+			error("[{}] expected type definition", filePath);
+			token_infoDump(consume(parser, lexer));
+			node_destroy(node);
+			return nullptr;
 	}
 
-	node->type.name = tok->ident;
 	return node;
 }
 

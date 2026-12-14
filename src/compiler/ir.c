@@ -77,13 +77,13 @@ static void irscope_add(IRScope *scope, StringView name, LLVMValueRef value) {
 static LLVMValueRef irscope_get(IRScope *scope, StringView name) {
 	LLVMValueRef *valuePtr = map_get(scope->values, &name);
 
-	if (!valuePtr && !scope->parent)
-		abort("panic");
+	assert(valuePtr || (!valuePtr && scope->parent),
+		"couldn't find '{}'", name);
 	return valuePtr ? *valuePtr : irscope_get(scope->parent, name);
 }
 
-static LLVMTypeRef typeGetPrimitiveRef(IRContext *ctx, Type *primitive) {
-	switch (primitive->desc.primitive) {
+static LLVMTypeRef typeGetPrimitiveRef(IRContext *ctx, AnyKind kind) {
+	switch (kind) {
 		case (ANY_BOOL): return LLVMInt1TypeInContext(ctx->context);
 		
 		case (ANY_CHAR):
@@ -108,24 +108,46 @@ static LLVMTypeRef typeGetPrimitiveRef(IRContext *ctx, Type *primitive) {
 	}
 }
 
+static LLVMTypeRef typeGetStorageRef(IRContext *ctx, Type *type);
+
 static LLVMTypeRef typeGetRef(IRContext *ctx, Type *type) {
 	switch (type->kind) {
 		case (TYPE_PRIMITIVE):
-			return typeGetPrimitiveRef(ctx, type);
+			return typeGetPrimitiveRef(ctx, type->desc.primitive);
 
 		case (TYPE_FUNCTION):
-			LLVMTypeRef retType = typeGetRef(ctx, type->desc.fn.retType);
+			LLVMTypeRef retType = typeGetStorageRef(ctx, type->desc.fn.retType);
 
 			dynlist_clear(ctx->fnArgsTypesBuf);
 			dynlist_forEach(type->desc.fn.argTypes, it) {
-				LLVMTypeRef argType = typeGetRef(ctx, *it.elem);
+				LLVMTypeRef argType = typeGetStorageRef(ctx, *it.elem);
 
 				dynlist_pushBack(&ctx->fnArgsTypesBuf, &argType);
 			}
-			return LLVMFunctionType(retType, ctx->fnArgsTypesBuf, dynlist_size(type->desc.fn.argTypes), false);
+			return LLVMFunctionType(retType, ctx->fnArgsTypesBuf, dynlist_size(ctx->fnArgsTypesBuf), false);
 
 		case (TYPE_VOID):
 			return LLVMVoidTypeInContext(ctx->context);
+
+		case (TYPE_ARRAY):
+			LLVMTypeRef fatPointerElems[2] = {
+				LLVMPointerTypeInContext(ctx->context, 0),
+				LLVMInt64TypeInContext(ctx->context),
+			};
+			return LLVMStructTypeInContext(ctx->context, fatPointerElems, 2, false);
+
+		default:
+			unreachable();
+	}
+}
+
+static LLVMTypeRef typeGetStorageRef(IRContext *ctx, Type *type) {
+	switch (type->kind) {
+		case (TYPE_FUNCTION):
+			return LLVMPointerTypeInContext(ctx->context, 0);
+
+		default:
+			return typeGetRef(ctx, type);
 	}
 }
 
@@ -143,6 +165,8 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 				LLVMAddFunction(ctx->module, "", fnTref);
 			LLVMSetValueName2(fn, node->fn.name.str, node->fn.name.len);
 
+			irscope_add(scope, node->fn.name, fn);
+
 			if (!node->fn.block)
 				return nullptr;
 
@@ -150,14 +174,12 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 				LLVMAppendBasicBlockInContext(ctx->context, fn, "fn-block");
 			LLVMPositionBuilderAtEnd(ctx->builder, fnBlock);
 
-			irscope_add(scope, node->fn.name, fn);
-
 			IRScope *argScope = irscope_create(ctx, scope);
 			dynlist_forEach(node->fn.args, it) {
 				const Node *current = *it.elem;
 
 				LLVMValueRef argAlloca = 
-					LLVMBuildAlloca(ctx->builder, ctx->fnArgsTypesBuf[it.idx], "");
+					LLVMBuildAlloca(ctx->builder, typeGetStorageRef(ctx, node->fn.args[it.idx]->solvedType), "");
 				LLVMSetValueName2(argAlloca, current->arg.name.str, current->arg.name.len);
 				LLVMBuildStore(ctx->builder, LLVMGetParam(fn, it.idx), argAlloca);
 				irscope_add(argScope, current->arg.name, argAlloca);
@@ -179,7 +201,7 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 
 		case (NODE_LET):
 			LLVMValueRef newVarAlloca = 
-				LLVMBuildAlloca(ctx->builder, typeGetRef(ctx, node->solvedType), "");
+				LLVMBuildAlloca(ctx->builder, typeGetStorageRef(ctx, node->solvedType), "");
 			LLVMSetValueName2(newVarAlloca, node->let.declName.str, node->let.declName.len);
 			
 			if (node->let.expr) {
@@ -305,7 +327,7 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 			
 			if (needAddr)
 				return var;
-			return LLVMBuildLoad2(ctx->builder, typeGetRef(ctx, node->solvedType), var, "load-tmp");
+			return LLVMBuildLoad2(ctx->builder, typeGetStorageRef(ctx, node->solvedType), var, "load-tmp");
 
 		case (NODE_VALUE):
 			LLVMTypeRef valueTypeRef = typeGetRef(ctx, node->solvedType);
@@ -332,6 +354,23 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 				case (ANY_F32):
 				case (ANY_F64):
 					return LLVMConstReal(valueTypeRef, node->value.decimal);
+
+				case (ANY_SV):
+					StringView sv = node->value.sv;
+
+					LLVMValueRef stringRef = LLVMConstStringInContext(ctx->context, sv.str, sv.len, true);
+					LLVMValueRef stringGlob = LLVMAddGlobal(ctx->module, LLVMTypeOf(stringRef), ".str");
+
+					LLVMSetInitializer(stringGlob, stringRef);
+					LLVMSetGlobalConstant(stringGlob, true);
+
+					LLVMValueRef zero = LLVMConstInt(typeGetPrimitiveRef(ctx, ANY_U64), 0, false);
+					LLVMValueRef dataPtr = LLVMBuildInBoundsGEP2(ctx->builder, LLVMTypeOf(stringRef), stringGlob, (LLVMValueRef[]){ zero, zero }, 2, "str.data");
+					LLVMValueRef fatPointer = LLVMBuildInsertValue(ctx->builder, LLVMGetUndef(valueTypeRef), dataPtr, 0, "str");
+
+					fatPointer = LLVMBuildInsertValue(ctx->builder, fatPointer,
+						LLVMConstInt(typeGetPrimitiveRef(ctx, ANY_U64), sv.len, false), 1, "str");
+					return fatPointer;
 
 				default: unreachable();
 			}
