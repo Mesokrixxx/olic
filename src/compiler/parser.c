@@ -86,6 +86,20 @@ static bool parseRunary(Parser *parser, const Lexer *lexer, Node *dest, const ch
 				return false;
 			break ;
 
+		case (TOKEN_AS):
+			Node *expr = node_create(dest->allocator, NODE_INVALID);
+			
+			*expr = *dest;
+			dest->kind = NODE_CAST;
+			dest->cast = (NodeCast){
+				.expr = expr,
+			};
+
+			dest->cast.type = handleType(parser, lexer, filePath);
+			if (!dest->cast.type)
+				return false;
+			break ;
+
 		default:
 			unreachable();
 	}
@@ -170,26 +184,6 @@ static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath,
 				node_destroyInner(&lnode);
 				return false;
 			}
-			continue ;
-		}
-
-		if (op == TOKEN_AS) {
-			skip(parser);
-
-			Node *type = handleType(parser, lexer, filePath);
-			if (!type) {
-				node_destroyInner(&lnode);
-				return false;
-			}
-
-			Node *lnode_ptr = node_create(dest->allocator, NODE_INVALID);
-			*lnode_ptr = lnode;
-
-			lnode.kind = NODE_CAST;
-			lnode.cast = (NodeCast){
-				.expr = lnode_ptr,
-				.type = type,
-			};
 			continue ;
 		}
 

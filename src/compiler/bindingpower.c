@@ -22,6 +22,8 @@ BindingPower bindingpower_postfix(TokenKind kind) {
 
 		case (TOKEN_LBRACKET): return BP(100, 0);
 
+		case (TOKEN_AS): return BP(100, 0);
+
 		default: return BP(0, 0);
 	}
 }
