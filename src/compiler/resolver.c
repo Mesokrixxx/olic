@@ -64,7 +64,7 @@ static Type *typeFromNode(Resolver *resolver, Node *node, const char *filePath) 
 	Type *type = nullptr;
 	
 	switch (nodetype.kind) {
-		case (NODETYPE_NAME):
+		case (NODETYPE_DIRECT):
 			Type **cachedTypePtr = map_get(resolver->types, &nodetype.name);
 			
 			if (!cachedTypePtr) {

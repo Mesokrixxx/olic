@@ -113,7 +113,7 @@ void node_dump(const Node *node) {
 
 		case (NODE_TYPE):
 			switch (node->type.kind) {
-				case (NODETYPE_NAME):
+				case (NODETYPE_DIRECT):
 					print("{}", node->type.name);
 					break ;
 
@@ -228,7 +228,7 @@ void node_destroyInner(Node *node) {
 					node_destroy(nodetype.array.elemType);
 					break ;
 
-				case (NODETYPE_NAME):
+				case (NODETYPE_DIRECT):
 					break;
 
 				default:

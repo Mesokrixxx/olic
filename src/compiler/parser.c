@@ -173,7 +173,7 @@ static bool handleTypeDirectOrArray(Parser *parser, const Lexer *lexer, Node *ds
 	const Token *tok = consume(parser, lexer);
 
 	dst->type = (NodeType){
-		.kind = NODETYPE_NAME,
+		.kind = NODETYPE_DIRECT,
 		.name = tok->ident,
 	};
 

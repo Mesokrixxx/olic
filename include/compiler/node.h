@@ -68,7 +68,7 @@ typedef struct {
 
 typedef struct {
 	enum {
-		NODETYPE_NAME,
+		NODETYPE_DIRECT,
 		NODETYPE_FN,
 		NODETYPE_ARRAY,
 	} kind;
