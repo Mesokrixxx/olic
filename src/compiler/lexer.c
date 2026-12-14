@@ -137,7 +137,7 @@ bool lexer_tokenize(Lexer *lexer, const File *file, const char *filePath) {
 				return false;
 			}
 
-			tok.value = any(value);
+			tok.value = any((char)value);
 			tok.info.length = (content + i) - start;
 		}
 
