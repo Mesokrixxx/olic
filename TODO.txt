@@ -1,0 +1,3 @@
+- Stricter resolver to avoid simple errors
+- Better error messages for resolver that point to the source file
+- Empty arrays
