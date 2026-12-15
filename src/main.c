@@ -1,31 +1,6 @@
-#include "shic/debug/assert.h"
-#include "shic/io/file.h"
-#include "shic/memory/mallocator.h"
+#include "shic/debug/log.h"
 #include "shic/error/error.h"
-#include "shic/core/fnattrib.h"
-#include "compiler/resolver.h"
-#include "compiler/ir.h"
-
-Allocator *g_allocator = allocator(&g_mallocator);
-
-File *file;
-Lexer *lexer;
-Parser *parser;
-Resolver *resolver;
-
-static execOnInit void constructor() {
-	file = file_create(g_allocator, nullptr);
-	lexer = lexer_create(g_allocator);
-	parser = parser_create(g_allocator);
-	resolver = resolver_create(g_allocator);
-}
-
-static execOnExit void destructor() {
-	resolver_destroy(resolver);
-	parser_destroy(parser);
-	lexer_destroy(lexer);
-	file_destroy(file);
-}
+#include "compiler/general.h"
 
 static bool compileFile(const char *inPath) {
 	log("Compiling {}", inPath);
@@ -55,6 +30,8 @@ static bool compileFile(const char *inPath) {
 }
 
 int main(int argc, char **argv) {
+	compiler_init();
+
 	bool allOk = true;
 	
 	for (int i = 1; i < argc; i++) {
@@ -62,5 +39,6 @@ int main(int argc, char **argv) {
 			allOk = false;
 	}
 
+	compiler_end();
 	return allOk ? 0 : 1;
 }

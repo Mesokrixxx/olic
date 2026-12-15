@@ -1,6 +1,8 @@
 #include "compiler/ir.h"
 #include <llvm-c/Core.h>
 #include <llvm-c/Analysis.h>
+#include <llvm-c/Target.h>
+#include <llvm-c/TargetMachine.h>
 #include "shic/container/map.h"
 #include "shic/debug/assert.h"
 #include "shic/io/print.h"
@@ -20,6 +22,29 @@ typedef struct irScope {
 	struct irScope *parent;
 	Map *values;
 } IRScope;
+
+static void targetMachineCreate(IRContext *ctx) {
+	char *triple = LLVMGetDefaultTargetTriple();
+	
+	char *err;
+	LLVMTargetRef target;
+	if (LLVMGetTargetFromTriple(triple, &target, &err)) {
+		error("target lookup failed: {}", err);
+		LLVMDisposeMessage(err);
+		LLVMDisposeMessage(triple);
+		unreachable();
+	}
+
+	LLVMTargetMachineRef tm = LLVMCreateTargetMachine(
+		target, triple,
+		"generic", "",
+		LLVMCodeGenLevelDefault,
+		LLVMRelocDefault,
+		LLVMCodeModelDefault);
+	LLVMSetTarget(ctx->module, triple);
+	LLVMSetModuleDataLayout(ctx->module, LLVMCreateTargetDataLayout(tm));
+	LLVMDisposeMessage(triple);
+}
 
 static IRContext *ircontext_create(Allocator *allocator) {
 	Dynlist(LLVMTypeRef) fnArgsTypesBuf;
@@ -41,6 +66,8 @@ static IRContext *ircontext_create(Allocator *allocator) {
 	ctx->context = LLVMContextCreate();
 	ctx->module = LLVMModuleCreateWithNameInContext("oli-ir", ctx->context);
 	ctx->builder = LLVMCreateBuilderInContext(ctx->context);
+	
+	targetMachineCreate(ctx);
 	return ctx;
 }
 
