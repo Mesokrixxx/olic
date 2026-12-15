@@ -6,6 +6,16 @@ BindingPower bindingpower_infix(TokenKind kind) {
 	switch (kind) {
 		case (TOKEN_ASSIGN): return BP(1, 2);
 		
+		case (TOKEN_AND):
+		case (TOKEN_OR): return BP(4, 5);
+
+		case (TOKEN_GR):
+		case (TOKEN_GE):
+		case (TOKEN_LR):
+		case (TOKEN_LE):
+		case (TOKEN_EQ):
+		case (TOKEN_NE): return BP(6, 7);
+
 		case (TOKEN_ADD):
 		case (TOKEN_SUB): return BP(10, 11);
 		

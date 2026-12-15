@@ -11,6 +11,7 @@ typedef enum : u8 {
 	NODE_ARG,
 	NODE_BLOCK,
 	NODE_LET,
+	NODE_COND,
 	NODE_RETURN,
 	NODE_CALL,
 	NODE_BINARY,
@@ -46,6 +47,12 @@ typedef struct {
 	Node *type;
 	Node *expr;
 } NodeLet;
+
+typedef struct {
+	Node *cond;
+	Node *then;
+	Node *or;
+} NodeCond;
 
 typedef struct {
 	Node *value;
@@ -109,6 +116,7 @@ typedef struct node {
 		NodeArg arg;
 		NodeBlock block;
 		NodeLet let;
+		NodeCond cond;
 		NodeReturn ret;
 		NodeCall call;
 		NodeBinary binary;

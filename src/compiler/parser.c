@@ -3,6 +3,12 @@
 #include "shic/debug/assert.h"
 #include "shic/io/print.h"
 
+#define parserError(tokptr, filePath, fmt, ...) do { \
+		error("[{}:{}] " fmt, \
+			filePath, tok->info.length __VA_OPT__(,) __VA_ARGS__); \
+		token_infoDump(tokptr); \
+	} while (0)
+
 static TokenKind peek(const Parser *parser, const Lexer *lexer) {
 	return lexer->tokens[parser->idx].kind;
 }
@@ -15,9 +21,7 @@ static const Token *expect(Parser *parser, const Lexer *lexer, TokenKind expecte
 	const Token *tok = consume(parser, lexer);
 
 	if (tok->kind != expected) {
-		error("[{}] expected {}", 
-			filePath, token_kindSV(expected));
-		token_infoDump(tok);
+		parserError(tok, filePath, "expected {}", token_kindSV(expected));
 		return nullptr;
 	}
 
@@ -32,7 +36,8 @@ static bool isOpEndOfExpr(TokenKind op) {
 	return 
 		op == TOKEN_EOF || op == TOKEN_NEWLINE 
 		|| op == TOKEN_RPAREN || op == TOKEN_COMMA
-		|| op == TOKEN_RCBRACKET || op == TOKEN_RBRACKET;
+		|| op == TOKEN_RCBRACKET || op == TOKEN_LCBRACKET
+		|| op == TOKEN_RBRACKET;
 }
 
 static Node *handleType(Parser *parser, const Lexer *lexer, const char *filePath);
@@ -165,8 +170,7 @@ static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath,
 			break ;
 
 		default:
-			error("[{}] expected expression", filePath);
-			token_infoDump(tok);
+			parserError(tok, filePath, "expected expression");
 			return false;
 	}
 
@@ -189,8 +193,8 @@ static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath,
 
 		bp = bindingpower_infix(op);
 		if (!bp.left) {
-			error("[{}] unknown operator", filePath);
-			token_infoDump(consume(parser, lexer));
+			parserError(consume(parser, lexer), filePath, 
+				"unknown operator");
 			node_destroyInner(&lnode);
 			return false;
 		}
@@ -324,8 +328,8 @@ static Node *handleType(Parser *parser, const Lexer *lexer, const char *filePath
 			break ;
 
 		default:
-			error("[{}] expected type definition", filePath);
-			token_infoDump(consume(parser, lexer));
+			parserError(consume(parser, lexer), filePath, 
+				"expected type definition");
 			node_destroy(node);
 			return nullptr;
 	}
@@ -396,6 +400,58 @@ static Node *handleLet(Parser *parser, const Lexer *lexer, const char *filePath)
 	return node;
 }
 
+static Node *handleBlock(Parser *parser, const Lexer *lexer, const char *filePath);
+
+static Node *handleCond(Parser *parser, const Lexer *lexer, const char *filePath) {
+	Node *node = node_create(parser->allocator, NODE_COND);
+
+	node->cond.cond = handleExpression(parser, lexer, filePath);
+	if (!node->cond.cond) {
+		node_destroy(node);
+		return nullptr;
+	}
+
+	if (!expect(parser, lexer, TOKEN_LCBRACKET, filePath)) {
+		node_destroy(node);
+		return nullptr;
+	}
+
+	node->cond.then = handleBlock(parser, lexer, filePath);
+	if (!node->cond.then) {
+		node_destroy(node);
+		return nullptr;
+	}
+
+	while (peek(parser, lexer) == TOKEN_NEWLINE)
+		skip(parser);
+
+	if (peek(parser, lexer) == TOKEN_ELSE) {
+		skip(parser);
+		
+		Node *then = nullptr;
+		const Token *tok = consume(parser, lexer);
+		switch (tok->kind) {
+			case (TOKEN_IF):
+				then = handleCond(parser, lexer, filePath);
+				break ;
+
+			case (TOKEN_LCBRACKET):
+				then = handleBlock(parser, lexer, filePath);
+				break ;
+
+			default:
+				parserError(tok, filePath, "expected block or if statement");
+				node_destroy(node);
+				return nullptr;
+		}
+		if (!then)
+			return nullptr;
+		node->cond.or = then;
+	}
+
+	return node;
+}
+
 static Node *handleReturn(Parser *parser, const Lexer *lexer, const char *filePath) {
 	Node *node = node_create(parser->allocator, NODE_RETURN);
 
@@ -423,22 +479,27 @@ static Node *handleBlock(Parser *parser, const Lexer *lexer, const char *filePat
 				return node;
 
 			case (TOKEN_EOF):
-				error("[{}] abrupt eof when parsing block", filePath);
-				token_infoDump(consume(parser, lexer));
+				parserError(consume(parser, lexer), filePath, 
+					"abrupt eof when parsing block");
 				break ;
 
 			case (TOKEN_NEWLINE):
 				tok = consume(parser, lexer);
 				continue ;
 
+			case (TOKEN_LET):
+				tok = consume(parser, lexer);
+				innerNode = handleLet(parser, lexer, filePath);
+				break ;
+
 			case (TOKEN_RETURN):
 				tok = consume(parser, lexer);
 				innerNode = handleReturn(parser, lexer, filePath);
 				break ;
 
-			case (TOKEN_LET):
+			case (TOKEN_IF):
 				tok = consume(parser, lexer);
-				innerNode = handleLet(parser, lexer, filePath);
+				innerNode = handleCond(parser, lexer, filePath);
 				break ;
 
 			default:
@@ -548,9 +609,7 @@ bool parser_parse(Parser *parser, const Lexer *lexer, const char *filePath) {
 				return true;
 
 			default:
-				error("[{}] expected fonction declaration",
-					filePath);
-				token_infoDump(tok);
+				parserError(tok, filePath, "expected fonction declaration");
 				break ;
 		}
 

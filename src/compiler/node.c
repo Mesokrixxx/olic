@@ -29,8 +29,9 @@ Node *node_create(Allocator *allocator, NodeKind kind) {
 }
 
 void node_dump(const Node *node) {
-	switch (node->kind) {
+	static u8 index = 0;
 
+	switch (node->kind) {
 		case (NODE_FN):
 			print("fn {}(", node->fn.name);
 			dynlist_forEach(node->fn.args, it) {
@@ -54,14 +55,16 @@ void node_dump(const Node *node) {
 
 		case (NODE_BLOCK):
 			print("{\n");
+			index++;
 			dynlist_forEach(node->block.nodes, it) {
 				const Node *current = *it.elem;
 
-				print("{t' '4}");
+				print("{t' '{}}", index * 4);
 				node_dump(current);
 				print("\n");
 			}
-			print("}");
+			index--;
+			print("{t' '{}}}", index * 4);
 			break ;
 
 		case (NODE_LET):
@@ -70,6 +73,17 @@ void node_dump(const Node *node) {
 			if (node->let.expr) {
 				print(" = ");
 				node_dump(node->let.expr);
+			}
+			break ;
+
+		case (NODE_COND):
+			print("if ");
+			node_dump(node->cond.cond);
+			print(" ");
+			node_dump(node->cond.then);
+			if (node->cond.or) {
+				print("\n{t' '{}}else ", index * 4);
+				node_dump(node->cond.or);
 			}
 			break ;
 
@@ -150,7 +164,7 @@ void node_dump(const Node *node) {
 		case (NODE_CAST):
 			print("(");
 			node_dump(node->cast.expr);
-			print(" as ");
+			print(") as ");
 			if (node->solvedType)
 				type_dump(node->solvedType);
 			else
@@ -212,6 +226,12 @@ void node_destroyInner(Node *node) {
 		case (NODE_LET):
 			node_destroy(node->let.type);
 			node_destroy(node->let.expr);
+			break ;
+
+		case (NODE_COND):
+			node_destroy(node->cond.cond);
+			node_destroy(node->cond.then);
+			node_destroy(node->cond.or);
 			break ;
 
 		case (NODE_RETURN):

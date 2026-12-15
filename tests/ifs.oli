@@ -1,0 +1,23 @@
+fn main(): i32 {
+    if true {
+
+    }
+
+    if (true && false) {
+
+    }
+
+    else {
+
+    }
+
+    if 1 > 0 || (5 + 2) > 1 {
+
+    }
+
+    let a: i32 = 0
+    if false { a = 1 }
+    else if true { a = 2 } 
+    else { a = 3 }
+	return 0
+}

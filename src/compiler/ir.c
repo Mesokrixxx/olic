@@ -186,7 +186,101 @@ static bool typeIsFloat(LLVMTypeRef tref) {
 
 static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *scope, bool needAddr);
 
+static void condTranslate(IRContext *ctx, const Node *node, IRScope *scope) {
+	LLVMValueRef cond = node_translate(ctx, node->cond.cond, scope, false);
+	LLVMValueRef fn = LLVMGetBasicBlockParent(LLVMGetInsertBlock(ctx->builder));
+
+	LLVMBasicBlockRef thenBlock = LLVMAppendBasicBlockInContext(ctx->context, fn, "if.then");
+	LLVMBasicBlockRef elseBlock = node->cond.or
+		? LLVMAppendBasicBlockInContext(ctx->context, fn, "if.else") : nullptr;
+	LLVMBasicBlockRef endBlock = LLVMAppendBasicBlockInContext(ctx->context, fn, "if.end");
+
+	elseBlock = elseBlock ? elseBlock : endBlock;
+
+	LLVMBuildCondBr(ctx->builder, cond, thenBlock, elseBlock);
+
+	LLVMPositionBuilderAtEnd(ctx->builder, thenBlock);
+	node_translate(ctx, node->cond.then, scope, false);
+	if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(ctx->builder)))
+		LLVMBuildBr(ctx->builder, endBlock);
+
+	if (node->cond.or) {
+		LLVMPositionBuilderAtEnd(ctx->builder, elseBlock);
+		node_translate(ctx, node->cond.or, scope, false);
+		if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(ctx->builder)))
+			LLVMBuildBr(ctx->builder, endBlock);
+	}
+
+	LLVMPositionBuilderAtEnd(ctx->builder, endBlock);
+}
+
+static LLVMValueRef comparisonTranslate(IRContext *ctx, TokenKind op, LLVMValueRef lval, LLVMValueRef rval, bool isDecimal, bool isSigned) {
+	if (isDecimal) {
+		LLVMRealPredicate pred;
+
+		switch (op) {
+			case (TOKEN_EQ): pred = LLVMRealOEQ; break ;
+			case (TOKEN_NE): pred = LLVMRealUNE; break ;
+			case (TOKEN_LR): pred = LLVMRealOLT; break ;
+			case (TOKEN_LE): pred = LLVMRealOLE; break ;
+			case (TOKEN_GR): pred = LLVMRealOGT; break ;
+			case (TOKEN_GE): pred = LLVMRealOGE; break ;
+			default: unreachable();
+		}
+		return LLVMBuildFCmp(ctx->builder, pred, lval, rval, "fcmp-tmp");
+	}
+
+	LLVMIntPredicate pred;
+	
+	switch (op) {
+		case (TOKEN_EQ): pred = LLVMIntEQ; break ;
+		case (TOKEN_NE): pred = LLVMIntNE; break ;
+		case (TOKEN_LR): pred = isSigned ? LLVMIntSLT : LLVMIntULT; break ;
+		case (TOKEN_LE): pred = isSigned ? LLVMIntSLE : LLVMIntULE; break ;
+		case (TOKEN_GR): pred = isSigned ? LLVMIntSGT : LLVMIntUGT; break ;
+		case (TOKEN_GE): pred = isSigned ? LLVMIntSGE : LLVMIntUGE; break ;
+		default: unreachable();
+	}
+	return LLVMBuildICmp(ctx->builder, pred, lval, rval, "cmp-tmp");
+}
+
+static LLVMValueRef logicalTranslate(IRContext *ctx, const Node *node, IRScope *scope, bool isAnd) {
+	LLVMValueRef lval = node_translate(ctx, node->binary.left, scope, false);
+	
+	LLVMValueRef fn = LLVMGetBasicBlockParent(LLVMGetInsertBlock(ctx->builder));
+
+	LLVMBasicBlockRef entryBlock = LLVMGetInsertBlock(ctx->builder);
+	LLVMBasicBlockRef rhsBlock = LLVMAppendBasicBlockInContext(ctx->context, fn, isAnd ? "and.rval" : "or.rval");
+	LLVMBasicBlockRef endBlock = LLVMAppendBasicBlockInContext(ctx->context, fn, isAnd ? "and.end" : "or.end");
+
+	LLVMBuildCondBr(ctx->builder, lval,
+		isAnd ? rhsBlock : endBlock,
+		isAnd ? endBlock : rhsBlock);
+	LLVMPositionBuilderAtEnd(ctx->builder, rhsBlock);	
+
+	LLVMValueRef rval = node_translate(ctx, node->binary.right, scope, false);
+	
+	LLVMBasicBlockRef rhsEndBlock = LLVMGetInsertBlock(ctx->builder);
+	LLVMBuildBr(ctx->builder, endBlock);
+	LLVMPositionBuilderAtEnd(ctx->builder, endBlock);
+
+	LLVMValueRef phi = LLVMBuildPhi(ctx->builder, typeGetPrimitiveRef(ctx, ANY_BOOL), isAnd ? "and.tmp" : "or.tmp");
+	LLVMValueRef shortCircuit = LLVMConstInt(typeGetPrimitiveRef(ctx, ANY_BOOL), isAnd ? 0 : 1, false);
+	LLVMValueRef values[2] = { shortCircuit, rval };
+	LLVMBasicBlockRef blocks[2] = { entryBlock, rhsEndBlock };
+	
+	LLVMAddIncoming(phi, values, blocks, 2);
+	return phi;
+}
+
 static LLVMValueRef binaryTranslate(IRContext *ctx, const Node *node, IRScope *scope) {
+	switch (node->binary.op) {
+		case (TOKEN_AND): return logicalTranslate(ctx, node, scope, true);
+		case (TOKEN_OR): return logicalTranslate(ctx, node, scope, false);
+		default: 
+			break ;
+	}
+
 	LLVMValueRef lval = node_translate(ctx, node->binary.left, scope,  node->binary.op == TOKEN_ASSIGN);
 	LLVMValueRef rval = node_translate(ctx, node->binary.right, scope, false);
 
@@ -194,6 +288,14 @@ static LLVMValueRef binaryTranslate(IRContext *ctx, const Node *node, IRScope *s
 	bool isSigned = type_isSigned(node->solvedType);
 
 	switch (node->binary.op) {
+		case (TOKEN_GR):
+		case (TOKEN_GE):
+		case (TOKEN_LR):
+		case (TOKEN_LE):
+		case (TOKEN_EQ):
+		case (TOKEN_NE):
+			return comparisonTranslate(ctx, node->binary.op, lval, rval, isDecimal, isSigned);
+
 		case (TOKEN_ADD):
 			if (isDecimal)
 				return LLVMBuildFAdd(ctx->builder, lval, rval, "fadd-tmp");
@@ -367,11 +469,9 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 			IRScope *blockScope = irscope_create(ctx, scope);
 
 			dynlist_forEach(node->block.nodes, it) {
-				const Node *current = *it.elem;
-
-				node_translate(ctx, current, blockScope, false);
-				if (current->kind == NODE_RETURN)
+				if (LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(ctx->builder)))
 					break ;
+				node_translate(ctx, *it.elem, blockScope, false);
 			}
 			return nullptr;
 
@@ -386,6 +486,10 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 				LLVMBuildStore(ctx->builder, newVarRef, newVarAlloca);
 			}
 			irscope_add(scope, node->let.declName, newVarAlloca);
+			return nullptr;
+		
+		case (NODE_COND):
+			condTranslate(ctx, node, scope);
 			return nullptr;
 
 		case (NODE_RETURN):
@@ -447,12 +551,21 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 			LLVMTypeRef srcRef = typeGetRef(ctx, srcCast);
 			LLVMTypeRef dstRef = typeGetRef(ctx, dstCast);
 
+
 			if (srcRef == dstRef)
 				return castExpr;
 
+			if (LLVMGetTypeKind(dstRef) == LLVMIntegerTypeKind &&
+				LLVMGetIntTypeWidth(dstRef) == 1 &&
+				LLVMGetTypeKind(srcRef) == LLVMIntegerTypeKind &&
+				LLVMGetIntTypeWidth(srcRef) > 1) {
+				return LLVMBuildICmp(ctx->builder, LLVMIntNE, castExpr,
+									LLVMConstNull(srcRef), "tobool");
+			}
+
 			bool srcIsF = typeIsFloat(srcRef);
 			bool dstIsF = typeIsFloat(dstRef);
-			
+
 			if (!srcIsF && !dstIsF)
 				return LLVMBuildIntCast2(ctx->builder, castExpr, dstRef, type_isSigned(srcCast), "integer-cast");
 

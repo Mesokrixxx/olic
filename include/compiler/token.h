@@ -11,12 +11,22 @@
 #define _TOKEN_KEYWORD_LIST(X) \
 	X(LET, "let") \
 	X(FN, "fn") \
+	X(IF, "if") \
+	X(ELSE, "else") \
 	X(RETURN, "return") \
 	X(FALSE, "false") \
 	X(TRUE, "true") \
 	X(AS, "as")
 
 #define _TOKEN_SEPARATOR_LIST(X) \
+	X(AND, "&&") \
+	X(OR, "||") \
+	X(GE, ">=") \
+	X(LE, "<=") \
+	X(EQ, "==") \
+	X(NE, "!=") \
+	X(GR, ">") \
+	X(LR, "<") \
 	X(ASSIGN, "=") \
 	X(ADD, "+") \
 	X(SUB, "-") \

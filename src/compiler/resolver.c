@@ -195,6 +195,35 @@ static Type *resolveBinary(Resolver *resolver, Node *node, ResolverScope *scope,
 
 	Type *binaryTypeRet;
 	switch (node->binary.op) {
+		case (TOKEN_AND):
+		case (TOKEN_OR):
+			binaryTypeRet = resolver->primitiveTypes[ANY_BOOL];
+			if (!addCastIfNeeded(resolver, &node->binary.left, lbvalType, binaryTypeRet, filePath))
+				return nullptr;
+			if (!addCastIfNeeded(resolver, &node->binary.right, rbvalType, binaryTypeRet, filePath))
+				return nullptr;
+			break ;
+
+		case (TOKEN_GR):
+		case (TOKEN_GE):
+		case (TOKEN_LR):
+		case (TOKEN_LE):
+		case (TOKEN_EQ):
+		case (TOKEN_NE):
+			Type *opType = type_common(lbvalType, rbvalType);
+			if (!opType) {
+				resolverError(node, filePath, "canno't compare those types");
+				return nullptr;
+			}
+
+			if (!addCastIfNeeded(resolver, &node->binary.left, lbvalType, opType, filePath))
+				return nullptr;
+			if (!addCastIfNeeded(resolver, &node->binary.right, rbvalType, opType, filePath))
+				return nullptr;
+			
+			binaryTypeRet = resolver->primitiveTypes[ANY_BOOL];
+			break ;
+
 		case (TOKEN_ADD):
 		case (TOKEN_SUB):
 		case (TOKEN_STAR):
@@ -436,6 +465,22 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 			}
 			scopeAdd(scope, node->let.declName, letType);
 			node->solvedType = letType;
+			break ;
+
+		case (NODE_COND):
+			Type *condType = resolveExpression(resolver, node->cond.cond, scope, resolver->primitiveTypes[ANY_BOOL], filePath);
+			if (!condType)
+				return false;
+			if (!addCastIfNeeded(resolver, &node->cond.cond, condType, resolver->primitiveTypes[ANY_BOOL], filePath))
+				return false;
+
+			if (!resolveStatement(resolver, node->cond.then, scope, expectedReturnType, filePath))
+				return false;
+
+			if (node->cond.or) {
+				if (!resolveStatement(resolver, node->cond.or, scope, expectedReturnType, filePath))
+					return false;
+			}
 			break ;
 
 		case (NODE_RETURN):
