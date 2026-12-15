@@ -1,3 +1,4 @@
 - Stricter resolver to avoid simple errors
 - Avoid conversion of out-bound numbers (UINT64_MAX u64 -> u32)
 - Better error messages for resolver that point to the source file
+- token_infoDump doesn't handle tabs
