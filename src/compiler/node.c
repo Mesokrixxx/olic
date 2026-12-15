@@ -75,7 +75,8 @@ void node_dump(const Node *node) {
 
 		case (NODE_RETURN):
 			print("return ");
-			node_dump(node->ret.value);
+			if (node->ret.value)
+				node_dump(node->ret.value);
 			break ;
 
 		case (NODE_CALL):

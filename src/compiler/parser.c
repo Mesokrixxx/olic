@@ -110,7 +110,7 @@ static bool parseRunary(Parser *parser, const Lexer *lexer, Node *dest, const ch
 static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath, Node *dest, u8 minBp) {
 	const Token *tok = consume(parser, lexer);
 
-	Node lnode = { .allocator = dest->allocator };
+	Node lnode = { .allocator = dest->allocator, .token = tok };
 	switch (tok->kind) {
 		case (TOKEN_VALUE):
 			lnode.kind = NODE_VALUE;
@@ -244,6 +244,7 @@ static bool handleTypeDirectOrArray(Parser *parser, const Lexer *lexer, Node *ds
 		.kind = NODETYPE_DIRECT,
 		.name = tok->ident,
 	};
+	dst->token = tok;
 
 	while (peek(parser, lexer) == TOKEN_LBRACKET) {
 		skip(parser);
@@ -305,6 +306,7 @@ static bool handleTypeFn(Parser *parser, const Lexer *lexer, Node *dst, const ch
 static Node *handleType(Parser *parser, const Lexer *lexer, const char *filePath) {
 	Node *node = node_create(parser->allocator, NODE_TYPE);
 
+	const Token *tok = nullptr;
 	switch (peek(parser, lexer)) {
 		case (TOKEN_IDENT):
 			if (!handleTypeDirectOrArray(parser, lexer, node, filePath)) {
@@ -314,7 +316,7 @@ static Node *handleType(Parser *parser, const Lexer *lexer, const char *filePath
 			break ;
 
 		case (TOKEN_FN):
-			skip(parser);
+			tok = consume(parser, lexer);
 			if (!handleTypeFn(parser, lexer, node, filePath)) {
 				node_destroy(node);
 				return nullptr;
@@ -328,6 +330,8 @@ static Node *handleType(Parser *parser, const Lexer *lexer, const char *filePath
 			return nullptr;
 	}
 
+	if (tok)
+		node->token = tok;
 	return node;
 }
 
@@ -353,6 +357,7 @@ static Node *handleArg(Parser *parser, const Lexer *lexer, const char *filePath)
 		return nullptr;
 	}
 
+	node->token = tok;
 	return node;
 }
 
@@ -394,10 +399,12 @@ static Node *handleLet(Parser *parser, const Lexer *lexer, const char *filePath)
 static Node *handleReturn(Parser *parser, const Lexer *lexer, const char *filePath) {
 	Node *node = node_create(parser->allocator, NODE_RETURN);
 
-	node->ret.value = handleExpression(parser, lexer, filePath);
-	if (!node->ret.value) {
-		node_destroy(node);
-		return nullptr;
+	if (!isOpEndOfExpr(peek(parser, lexer))) {
+		node->ret.value = handleExpression(parser, lexer, filePath);
+		if (!node->ret.value) {
+			node_destroy(node);
+			return nullptr;
+		}
 	}
 
 	return node;
@@ -409,9 +416,10 @@ static Node *handleBlock(Parser *parser, const Lexer *lexer, const char *filePat
 	while (true) {
 		Node *innerNode = nullptr;
 		
+		const Token *tok = nullptr;
 		switch (peek(parser, lexer)) {
 			case (TOKEN_RCBRACKET):
-				skip(parser);
+				tok = consume(parser, lexer);
 				return node;
 
 			case (TOKEN_EOF):
@@ -420,16 +428,16 @@ static Node *handleBlock(Parser *parser, const Lexer *lexer, const char *filePat
 				break ;
 
 			case (TOKEN_NEWLINE):
-				skip(parser);
+				tok = consume(parser, lexer);
 				continue ;
 
 			case (TOKEN_RETURN):
-				skip(parser);
+				tok = consume(parser, lexer);
 				innerNode = handleReturn(parser, lexer, filePath);
 				break ;
 
 			case (TOKEN_LET):
-				skip(parser);
+				tok = consume(parser, lexer);
 				innerNode = handleLet(parser, lexer, filePath);
 				break ;
 
@@ -442,7 +450,9 @@ static Node *handleBlock(Parser *parser, const Lexer *lexer, const char *filePat
 			node_destroy(node);
 			return nullptr;
 		}
-
+		
+		if (tok)
+			innerNode->token = tok;
 		dynlist_pushBack(&node->block.nodes, &innerNode);
 	}
 }
@@ -546,6 +556,7 @@ bool parser_parse(Parser *parser, const Lexer *lexer, const char *filePath) {
 
 		if (!node)
 			return false;
+		node->token = tok;
 		dynlist_pushBack(&parser->nodes, &node);
 	}
 }

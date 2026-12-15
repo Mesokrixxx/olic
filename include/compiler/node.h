@@ -120,6 +120,7 @@ typedef struct node {
 		NodeValue value;
 	};
 	Type *solvedType;
+	const Token *token;
 } Node;
 
 Node *node_create(Allocator *allocator, NodeKind kind);

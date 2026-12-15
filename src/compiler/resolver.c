@@ -9,6 +9,12 @@ typedef struct resolverScope {
 	Map *values;
 } ResolverScope;
 
+static void resolverError(const Node *node, const char *filePath, const char *msg) {
+	error("[{}:{}] {}", 
+		filePath, node->token->info.line, msg);
+	token_infoDump(node->token);
+}
+
 static ResolverScope *scopeCreate(Resolver *resolver, ResolverScope *parent) {
 	Map *values = map_create(allocator(resolver->arena),
 		sizeof(StringView), sizeof(Type *),
@@ -51,7 +57,7 @@ static Type *scopeGet(ResolverScope *scope, const Node *node, const char *filePa
 		return type;
 	switch (node->kind) {
 		case (NODE_VAR):
-			error("[{}] undefined variable", filePath);
+			resolverError(node, filePath, "undefined variable");
 			break ;
 
 		default:
@@ -69,7 +75,7 @@ static Type *typeFromNode(Resolver *resolver, Node *node, const char *filePath) 
 			Type **cachedTypePtr = map_get(resolver->types, &nodetype.name);
 			
 			if (!cachedTypePtr) {
-				error("[{}] unknown type name '{}'", filePath, nodetype.name);
+				resolverError(node, filePath, "undefined type name");
 				return nullptr;	
 			}
 			type = cachedTypePtr ? *cachedTypePtr : nullptr;
@@ -143,7 +149,7 @@ static bool addCastIfNeeded(Resolver *resolver, Node **node, Type *src, Type *ta
 			&& target->kind == TYPE_PRIMITIVE) {
 		Any castedValue = any_numberCast(expr->value.direct, target->desc.primitive);
 		assert(castedValue.kind != ANY_UNKNOWN, "panic: {}: {}", 
-			any_kindSV(expr->value.direct), error_get());	
+			any_kindSV(expr->value.direct), error_get());
 
 		expr->value.direct = castedValue;
 		expr->solvedType = target;
@@ -164,7 +170,7 @@ static bool addCastIfNeeded(Resolver *resolver, Node **node, Type *src, Type *ta
 	}
 
 	if (!type_castable(src, target)) {
-		error("[{}] canno't cast type", filePath);
+		resolverError(*node, filePath, "canno't cast type");
 		return false;
 	}
 
@@ -195,7 +201,7 @@ static Type *resolveBinary(Resolver *resolver, Node *node, ResolverScope *scope,
 		case (TOKEN_SLASH):
 			binaryTypeRet = type_common(lbvalType, rbvalType);
 			if (!binaryTypeRet) {
-				error("[{}] no common type for binary operation", filePath);
+				resolverError(node, filePath, "no common type for binary operation");
 				return nullptr;
 			}
 
@@ -254,7 +260,7 @@ static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, 
 			if (!count) {
 				if (elemExpected)
 					return expectedType;
-				error("[{}] canno't infer the type of an empty array", filePath);
+				resolverError(node, filePath, "canno't infer the type of an empty array");
 				return nullptr;
 			}
 
@@ -267,7 +273,7 @@ static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, 
 				if (!elemExpected) {
 					common = common ? type_common(common, elemType) : elemType;
 					if (!common) {
-						error("[{}] no common type for array elements", filePath);
+						resolverError(node, filePath, "no common type for array elements");
 						return nullptr;
 					}
 				}
@@ -293,11 +299,11 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 				return nullptr;
 
 			if (callerType->kind != TYPE_FUNCTION) {
-				error("[{}] value isn't a function type", filePath);
+				resolverError(node, filePath, "value isn't of a function type");
 				return nullptr;
 			}
 			if (dynlist_size(callerType->desc.fn.argTypes) != dynlist_size(node->call.args)) {
-				error("[{}] arguments count does not match", filePath);
+				resolverError(node, filePath, "function isn't defined");
 				return nullptr;
 			}
 
@@ -326,7 +332,7 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 			if (!fromType)
 				return nullptr;
 			if (fromType->kind != TYPE_ARRAY) {
-				error("[{}] accessing non-array type", filePath);
+				resolverError(node, filePath, "accessing non-array type");
 				return nullptr;
 			}
 
@@ -346,6 +352,10 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 			Type *exprType = resolveExpression(resolver, node->cast.expr, scope, castType, filePath);
 			if (!exprType)
 				return nullptr;
+			if (!type_castable(exprType, castType)) {
+				resolverError(node, filePath, "can't cast type");
+				return nullptr;
+			}
 			return castType;
 
 		case (NODE_VAR):
@@ -383,7 +393,7 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 				if (!argType)
 					return false;
 				if (argType->kind == TYPE_VOID) {
-					error("[{}] argument type can't be none", filePath);
+					resolverError(current, filePath, "argument type can't be none");
 					return false;
 				}
 
@@ -432,7 +442,7 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 			if (!node->ret.value) {
 				if (expectedReturnType->kind == TYPE_VOID)
 					break ;
-				error("[{}] expected value on return statement", filePath);
+				resolverError(node, filePath, "expected value on return statement");
 				return false;
 			}
 		
