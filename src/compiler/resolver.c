@@ -176,14 +176,14 @@ static bool addCastIfNeeded(Resolver *resolver, Node **node, Type *src, Type *ta
 	return true;
 }
 
-static Type *resolveExpression(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath);
+static Type *resolveExpression(Resolver *resolver, Node *node, ResolverScope *scope, Type *expectedType, const char *filePath);
 
 static Type *resolveBinary(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
-	Type *lbvalType = resolveExpression(resolver, node->binary.left, scope, filePath);
+	Type *lbvalType = resolveExpression(resolver, node->binary.left, scope, nullptr, filePath);
 	if (!lbvalType)
 		return nullptr;
 
-	Type *rbvalType = resolveExpression(resolver, node->binary.right, scope, filePath);
+	Type *rbvalType = resolveExpression(resolver, node->binary.right, scope, nullptr, filePath);
 	if (!rbvalType)
 		return nullptr;
 
@@ -218,7 +218,7 @@ static Type *resolveBinary(Resolver *resolver, Node *node, ResolverScope *scope,
 }
 
 static Type *resolveUnary(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
-	Type *unaryType = resolveExpression(resolver, node->unary.expr, scope, filePath);
+	Type *unaryType = resolveExpression(resolver, node->unary.expr, scope, nullptr, filePath);
 	if (!unaryType)
 		return nullptr;
 
@@ -230,7 +230,7 @@ static Type *resolveUnary(Resolver *resolver, Node *node, ResolverScope *scope, 
 	return unaryTypeRet;
 }
 
-static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
+static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, Type *expectedType, const char *filePath) {
 	switch (node->value.kind) {
 		case (NODEVALUE_DIRECT):	
 			Any direct = node->value.direct;
@@ -244,24 +244,28 @@ static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, 
 			}
 
 		case (NODEVALUE_ARRAY):
+			Type *elemExpected = 
+				expectedType && expectedType->kind == TYPE_ARRAY
+				? expectedType->desc.array.elemType : nullptr;
+
 			Dynlist(Node *) values = node->value.array.values;
 			u64 count = dynlist_size(values);
 
 			if (!count) {
-				error("[{}] empty arrays are TODO", filePath);
-				return nullptr; // TODO empty arrays
+				if (elemExpected)
+					return expectedType;
+				error("[{}] canno't infer the type of an empty array", filePath);
+				return nullptr;
 			}
 
-			Type *common = nullptr;
+			Type *common = elemExpected;
 			for (u64 i = 0; i < count; i++) {
-				Type *elemType = resolveExpression(resolver, values[i], scope, filePath);
+				Type *elemType = resolveExpression(resolver, values[i], scope, elemExpected, filePath);
 				if (!elemType)
 					return nullptr;
 
-				if (!common)
-					common = elemType;
-				else {
-					common = type_common(common, elemType);
+				if (!elemExpected) {
+					common = common ? type_common(common, elemType) : elemType;
 					if (!common) {
 						error("[{}] no common type for array elements", filePath);
 						return nullptr;
@@ -274,17 +278,17 @@ static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, 
 					return nullptr;
 			}
 
-			return type_array(allocator(resolver->arena), common);
+			return elemExpected ? expectedType : type_array(allocator(resolver->arena), common);
 
 		default:
 			unreachable();
 	}
 }
 
-static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
+static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverScope *scope, Type *expectedType, const char *filePath) {
 	switch (node->kind) {
 		case (NODE_CALL):
-			Type *callerType = resolveExpression(resolver, node->call.caller, scope, filePath);
+			Type *callerType = resolveExpression(resolver, node->call.caller, scope, nullptr, filePath);
 			if (!callerType)
 				return nullptr;
 
@@ -300,7 +304,7 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 			dynlist_forEach(callerType->desc.fn.argTypes, it) {
 				Type *argExpectedType = *it.elem; 
 				Node **argNodePtr = &node->call.args[it.idx];
-				Type *argType = resolveExpression(resolver, *argNodePtr, scope, filePath);
+				Type *argType = resolveExpression(resolver, *argNodePtr, scope, argExpectedType, filePath);
 				if (!argType)
 					return nullptr;
 
@@ -318,7 +322,7 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 			return resolveUnary(resolver, node, scope, filePath);
 
 		case (NODE_ACCESS):
-			Type *fromType = resolveExpression(resolver, node->access.from, scope, filePath);
+			Type *fromType = resolveExpression(resolver, node->access.from, scope, nullptr, filePath);
 			if (!fromType)
 				return nullptr;
 			if (fromType->kind != TYPE_ARRAY) {
@@ -326,7 +330,7 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 				return nullptr;
 			}
 
-			Type *indexType = resolveExpression(resolver, node->access.index, scope, filePath);
+			Type *indexType = resolveExpression(resolver, node->access.index, scope, nullptr, filePath);
 			if (!indexType)
 				return nullptr;
 			if (!addCastIfNeeded(resolver, &node->access.index, indexType, resolver->primitiveTypes[ANY_U64], filePath))
@@ -339,24 +343,24 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 			if (!castType)
 				return nullptr;
 
-			if (!resolveExpression(resolver, node->cast.expr, scope, filePath))
+			Type *exprType = resolveExpression(resolver, node->cast.expr, scope, castType, filePath);
+			if (!exprType)
 				return nullptr;
-
 			return castType;
 
 		case (NODE_VAR):
 			return scopeGet(scope, node, filePath);
 
 		case (NODE_VALUE):
-			return resolveValue(resolver, node, scope, filePath);
+			return resolveValue(resolver, node, scope, expectedType, filePath);
 
 		default:
 			unreachable();
 	}
 }
 
-static Type *resolveExpression(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
-	Type *type = _resolveExpressionIntern(resolver, node, scope, filePath);
+static Type *resolveExpression(Resolver *resolver, Node *node, ResolverScope *scope, Type *expectedType, const char *filePath) {
+	Type *type = _resolveExpressionIntern(resolver, node, scope, expectedType, filePath);
 
 	node->solvedType = type;
 	return type;
@@ -413,7 +417,7 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 				return false;
 
 			if (node->let.expr) {
-				Type *letExprType = resolveExpression(resolver, node->let.expr, scope, filePath);
+				Type *letExprType = resolveExpression(resolver, node->let.expr, scope, letType, filePath);
 				if (!letExprType)
 					return false;
 
@@ -432,7 +436,7 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 				return false;
 			}
 		
-			Type *retExprType = resolveExpression(resolver, node->ret.value, scope, filePath);
+			Type *retExprType = resolveExpression(resolver, node->ret.value, scope, expectedReturnType, filePath);
 			if (!retExprType)
 				return false;
 
@@ -441,7 +445,7 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 			break ;
 
 		default:
-			if (!resolveExpression(resolver, node, scope, filePath))
+			if (!resolveExpression(resolver, node, scope, nullptr, filePath))
 				return false;
 			break ;
 	}

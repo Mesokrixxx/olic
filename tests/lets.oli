@@ -15,7 +15,9 @@ fn main(): i32 {
     
     let i: i64 = h[2]
 
-	h[1] = a
+    h[1] = a
+
+    let j: i64[] = []
 
     return 0
 }
