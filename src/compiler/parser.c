@@ -105,6 +105,18 @@ static bool parseRunary(Parser *parser, const Lexer *lexer, Node *dest, const ch
 				return false;
 			break ;
 
+		case (TOKEN_INC):
+		case (TOKEN_DEC):
+			Node *unaryExpr = node_create(dest->allocator, NODE_INVALID);
+			
+			*unaryExpr = *dest;
+			dest->kind = NODE_RUNARY;
+			dest->unary = (NodeUnary){
+				.op = tok->kind,
+				.expr = unaryExpr,
+			};
+			break ;
+
 		default:
 			unreachable();
 	}
@@ -170,6 +182,25 @@ static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath,
 			break ;
 
 		default:
+			BindingPower bp = bindingpower_prefix(tok->kind);
+			if (bp.right) {
+				Node rnode = { .allocator = parser->allocator };
+				if (!prattParse(parser, lexer, filePath, &rnode, bp.right)) {
+					node_destroyInner(&lnode);
+					return false;
+				}
+
+				Node *rnode_ptr = node_create(parser->allocator, NODE_INVALID);
+				*rnode_ptr = rnode;
+
+				lnode.kind = NODE_LUNARY;
+				lnode.unary = (NodeUnary){
+					.op = tok->kind,
+					.expr = rnode_ptr
+				};
+				break ;
+			}
+
 			parserError(tok, filePath, "expected expression");
 			return false;
 	}
@@ -452,6 +483,33 @@ static Node *handleCond(Parser *parser, const Lexer *lexer, const char *filePath
 	return node;
 }
 
+static Node *handleLoop(Parser *parser, const Lexer *lexer, const char *filePath) {
+	Node *node = node_create(parser->allocator, NODE_LOOP);
+
+	if (peek(parser, lexer) != TOKEN_LCBRACKET) {
+		node->loop.cond = handleExpression(parser, lexer, filePath);
+		if (!node->loop.cond) {
+			node_destroy(node);
+			return nullptr;
+		}
+
+		if (!expect(parser, lexer, TOKEN_LCBRACKET, filePath)) {
+			node_destroy(node);
+			return nullptr;
+		}
+	}
+	else 
+		skip(parser);
+	
+	node->loop.block = handleBlock(parser, lexer, filePath);
+	if (!node->loop.block) {
+		node_destroy(node);
+		return nullptr;
+	}
+
+	return node;
+}
+
 static Node *handleReturn(Parser *parser, const Lexer *lexer, const char *filePath) {
 	Node *node = node_create(parser->allocator, NODE_RETURN);
 
@@ -500,6 +558,21 @@ static Node *handleBlock(Parser *parser, const Lexer *lexer, const char *filePat
 			case (TOKEN_IF):
 				tok = consume(parser, lexer);
 				innerNode = handleCond(parser, lexer, filePath);
+				break ;
+
+			case (TOKEN_LOOP):
+				tok = consume(parser, lexer);
+				innerNode = handleLoop(parser, lexer, filePath);
+				break ;
+
+			case (TOKEN_BREAK):
+				tok = consume(parser, lexer);
+				innerNode = node_create(parser->allocator, NODE_BREAK);
+				break ;
+
+			case (TOKEN_CONTINUE):
+				tok = consume(parser, lexer);
+				innerNode = node_create(parser->allocator, NODE_CONTINUE);
 				break ;
 
 			default:

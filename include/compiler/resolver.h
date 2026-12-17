@@ -10,6 +10,7 @@ typedef struct {
 	Type *primitiveTypes[_ANYKIND_COUNT];
 	Map *types;
 	String tmpStringBuf;
+	bool isInLoop;
 } Resolver;
 
 Resolver *resolver_create(Allocator *allocator);

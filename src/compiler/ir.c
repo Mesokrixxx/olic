@@ -9,10 +9,17 @@
 #include "shic/memory/arena.h"
 
 typedef struct {
+	LLVMBasicBlockRef continueBlock;
+	LLVMBasicBlockRef breakBlock;
+} LoopCtx;
+
+typedef struct {
 	Allocator *allocator;
 	LLVMContextRef context;
 	LLVMModuleRef module;
 	LLVMBuilderRef builder;
+	LLVMBuilderRef allocaBuilder;
+	Dynlist(LoopCtx) loops;
 	Dynlist(LLVMTypeRef) fnArgsTypesBuf;
 	Dynlist(LLVMValueRef) fnArgsValsBuf;
 	Arena *arena;
@@ -47,6 +54,9 @@ static void targetMachineCreate(IRContext *ctx) {
 }
 
 static IRContext *ircontext_create(Allocator *allocator) {
+	Dynlist(LoopCtx) loops;
+	dynlist_init(allocator, &loops);
+
 	Dynlist(LLVMTypeRef) fnArgsTypesBuf;
 	dynlist_init(allocator, &fnArgsTypesBuf);
 
@@ -58,6 +68,7 @@ static IRContext *ircontext_create(Allocator *allocator) {
 	IRContext *ctx = allocator_alloc(allocator, sizeof(IRContext));
 	*ctx = (IRContext){
 		.allocator = allocator,
+		.loops = loops,
 		.fnArgsTypesBuf = fnArgsTypesBuf,
 		.fnArgsValsBuf = fnArgsValsBuf,
 		.arena = arena
@@ -66,6 +77,7 @@ static IRContext *ircontext_create(Allocator *allocator) {
 	ctx->context = LLVMContextCreate();
 	ctx->module = LLVMModuleCreateWithNameInContext("oli-ir", ctx->context);
 	ctx->builder = LLVMCreateBuilderInContext(ctx->context);
+	ctx->allocaBuilder = LLVMCreateBuilderInContext(ctx->context);
 	
 	targetMachineCreate(ctx);
 	return ctx;
@@ -77,6 +89,8 @@ static void ircontext_destroy(IRContext *ctx) {
 	arena_destroy(ctx->arena);
 	dynlist_destroy(ctx->fnArgsValsBuf);
 	dynlist_destroy(ctx->fnArgsTypesBuf);
+	dynlist_destroy(ctx->loops);
+	LLVMDisposeBuilder(ctx->allocaBuilder);
 	LLVMDisposeBuilder(ctx->builder);
 	LLVMDisposeModule(ctx->module);
 	LLVMContextDispose(ctx->context);
@@ -214,6 +228,41 @@ static void condTranslate(IRContext *ctx, const Node *node, IRScope *scope) {
 	LLVMPositionBuilderAtEnd(ctx->builder, endBlock);
 }
 
+static void loopTranslate(IRContext *ctx, const Node *node, IRScope *scope) {
+	LLVMValueRef fn = LLVMGetBasicBlockParent(LLVMGetInsertBlock(ctx->builder));
+
+	LLVMBasicBlockRef condBlock = node->loop.cond
+		? LLVMAppendBasicBlockInContext(ctx->context, fn, "loop.cond")
+		: nullptr;
+	LLVMBasicBlockRef bodyBlock = LLVMAppendBasicBlockInContext(ctx->context, fn, "loop.body");
+	LLVMBasicBlockRef endBlock  = LLVMAppendBasicBlockInContext(ctx->context, fn, "loop.end");
+
+	LLVMBuildBr(ctx->builder, condBlock ? condBlock : bodyBlock);
+
+	if (condBlock) {
+		LLVMPositionBuilderAtEnd(ctx->builder, condBlock);
+		
+		LLVMValueRef cond = 
+			node_translate(ctx, node->loop.cond, scope, false);
+		LLVMBuildCondBr(ctx->builder, cond, bodyBlock, endBlock);
+	}
+
+	LoopCtx loop = {
+		.continueBlock = condBlock ? condBlock : bodyBlock,
+		.breakBlock    = endBlock,
+	};
+	dynlist_pushBack(&ctx->loops, &loop);
+
+	LLVMPositionBuilderAtEnd(ctx->builder, bodyBlock);
+	node_translate(ctx, node->loop.block, scope, false);
+
+	if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(ctx->builder)))
+		LLVMBuildBr(ctx->builder, loop.continueBlock);
+
+	dynlist_sizeSet(ctx->loops, dynlist_size(ctx->loops) - 1);
+	LLVMPositionBuilderAtEnd(ctx->builder, endBlock);
+}
+
 static LLVMValueRef comparisonTranslate(IRContext *ctx, TokenKind op, LLVMValueRef lval, LLVMValueRef rval, bool isDecimal, bool isSigned) {
 	if (isDecimal) {
 		LLVMRealPredicate pred;
@@ -327,15 +376,47 @@ static LLVMValueRef binaryTranslate(IRContext *ctx, const Node *node, IRScope *s
 	}
 }
 
-static LLVMValueRef lunaryTranslate(IRContext *, const Node *node, IRScope *) {
+static LLVMValueRef unaryIncDecTranslate(IRContext *ctx, const Node *node, IRScope *scope, bool postfix) {
+	LLVMValueRef addr = node_translate(ctx, node->unary.expr, scope, true);
+
+	LLVMTypeRef nodeType = typeGetStorageRef(ctx, node->solvedType);
+	bool isDecimal = type_isDecimal(node->solvedType);
+	bool isInc = node->unary.op == TOKEN_INC;
+
+	LLVMValueRef old = LLVMBuildLoad2(ctx->builder, nodeType, addr, "inc.old");
+	LLVMValueRef one = isDecimal
+		? LLVMConstReal(nodeType, 1.0)
+		: LLVMConstInt(nodeType, 1, false);
+
+	LLVMValueRef newVal;
+	if (isDecimal)
+		newVal = isInc ? LLVMBuildFAdd(ctx->builder, old, one, "inc.new")
+						: LLVMBuildFSub(ctx->builder, old, one, "dec.new");
+	else
+		newVal = isInc ? LLVMBuildAdd(ctx->builder, old, one, "inc.new")
+						: LLVMBuildSub(ctx->builder, old, one, "dec.new");
+
+	LLVMBuildStore(ctx->builder, newVal, addr);
+	return postfix ? old : newVal;
+}
+
+static LLVMValueRef lunaryTranslate(IRContext *ctx, const Node *node, IRScope *scope) {
 	switch (node->unary.op) {
+		case (TOKEN_INC):
+		case (TOKEN_DEC):
+			return unaryIncDecTranslate(ctx, node, scope, true);
+
 		default:
 			unreachable();
 	}
 }
 
-static LLVMValueRef runaryTranslate(IRContext *, const Node *node, IRScope *) {
+static LLVMValueRef runaryTranslate(IRContext *ctx, const Node *node, IRScope *scope) {
 	switch (node->unary.op) {
+		case (TOKEN_INC):
+		case (TOKEN_DEC):
+			return unaryIncDecTranslate(ctx, node, scope, false);
+
 		default:
 			unreachable();
 	}
@@ -411,7 +492,7 @@ static LLVMValueRef valueArrayTranslate(IRContext *ctx, const Node *node, IRScop
 	LLVMTypeRef elemTRef = typeGetRef(ctx, elemType);
 
 	LLVMValueRef size = LLVMConstInt(typeGetPrimitiveRef(ctx, ANY_U64), valuesCount, false);
-	LLVMValueRef alloca = LLVMBuildArrayAlloca(ctx->builder, elemTRef, size, "arr");
+	LLVMValueRef alloca = LLVMBuildArrayAlloca(ctx->allocaBuilder, elemTRef, size, "arr");
 
 	for (u64 i = 0; i < valuesCount; i++) {
 		LLVMValueRef elem = node_translate(ctx, values[i], scope, false);
@@ -448,8 +529,11 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 			if (!node->fn.block)
 				return nullptr;
 
+			LLVMBasicBlockRef allocaBlock = 
+				LLVMAppendBasicBlockInContext(ctx->context, fn, "fn-allocas");
 			LLVMBasicBlockRef fnBlock = 
 				LLVMAppendBasicBlockInContext(ctx->context, fn, "fn-block");
+			LLVMPositionBuilderAtEnd(ctx->allocaBuilder, allocaBlock);
 			LLVMPositionBuilderAtEnd(ctx->builder, fnBlock);
 
 			IRScope *argScope = irscope_create(ctx, scope);
@@ -457,12 +541,23 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 				const Node *current = *it.elem;
 
 				LLVMValueRef argAlloca = 
-					LLVMBuildAlloca(ctx->builder, typeGetStorageRef(ctx, node->fn.args[it.idx]->solvedType), "");
+					LLVMBuildAlloca(ctx->allocaBuilder, typeGetStorageRef(ctx, node->fn.args[it.idx]->solvedType), "");
 				LLVMSetValueName2(argAlloca, current->arg.name.str, current->arg.name.len);
 				LLVMBuildStore(ctx->builder, LLVMGetParam(fn, it.idx), argAlloca);
 				irscope_add(argScope, current->arg.name, argAlloca);
 			}
 			node_translate(ctx, node->fn.block, argScope, false);
+			
+			if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(ctx->builder))) {
+				Type *retType = node->solvedType->desc.fn.retType;
+				if (retType->kind == TYPE_VOID)
+					LLVMBuildRetVoid(ctx->builder);
+				else
+					LLVMBuildRet(ctx->builder, LLVMConstNull(typeGetStorageRef(ctx, retType)));
+			}
+
+			LLVMPositionBuilderAtEnd(ctx->builder, allocaBlock);
+			LLVMBuildBr(ctx->builder, fnBlock);
 			return nullptr;
 
 		case (NODE_BLOCK):
@@ -477,7 +572,7 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 
 		case (NODE_LET):
 			LLVMValueRef newVarAlloca = 
-				LLVMBuildAlloca(ctx->builder, typeGetStorageRef(ctx, node->solvedType), "");
+				LLVMBuildAlloca(ctx->allocaBuilder, typeGetStorageRef(ctx, node->solvedType), "");
 			LLVMSetValueName2(newVarAlloca, node->let.declName.str, node->let.declName.len);
 			
 			if (node->let.expr) {
@@ -490,6 +585,18 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 		
 		case (NODE_COND):
 			condTranslate(ctx, node, scope);
+			return nullptr;
+
+		case (NODE_LOOP):
+			loopTranslate(ctx, node, scope);
+			return nullptr;
+
+		case (NODE_BREAK):
+			LLVMBuildBr(ctx->builder, ctx->loops[dynlist_size(ctx->loops) - 1].breakBlock);
+			return nullptr;
+
+		case (NODE_CONTINUE):
+			LLVMBuildBr(ctx->builder, ctx->loops[dynlist_size(ctx->loops) - 1].continueBlock);
 			return nullptr;
 
 		case (NODE_RETURN):

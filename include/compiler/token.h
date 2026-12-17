@@ -9,6 +9,9 @@
 	X(VALUE, "value")
 
 #define _TOKEN_KEYWORD_LIST(X) \
+	X(LOOP, "loop") \
+	X(BREAK, "break") \
+	X(CONTINUE, "continue") \
 	X(LET, "let") \
 	X(FN, "fn") \
 	X(IF, "if") \
@@ -19,12 +22,15 @@
 	X(AS, "as")
 
 #define _TOKEN_SEPARATOR_LIST(X) \
+	X(INC, "++") \
+	X(DEC, "--") \
 	X(AND, "&&") \
 	X(OR, "||") \
 	X(GE, ">=") \
 	X(LE, "<=") \
 	X(EQ, "==") \
 	X(NE, "!=") \
+	X(NOT, "!") \
 	X(GR, ">") \
 	X(LR, "<") \
 	X(ASSIGN, "=") \

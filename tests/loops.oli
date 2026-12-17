@@ -1,0 +1,22 @@
+fn main(): i32 {
+    loop {
+        break
+    }
+
+    let i: u64 = 0
+    loop i < 5 {
+        i++
+    }
+
+    i = 0
+    loop {
+        ++i
+        if i > 4 {
+            break 
+        }
+		else {
+			continue 
+		}
+    }
+    return 0
+}

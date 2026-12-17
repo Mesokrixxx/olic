@@ -2,6 +2,30 @@
 
 #define BP(l, r) (BindingPower){ (l), (r) }
 
+BindingPower bindingpower_prefix(TokenKind kind) {
+	switch (kind) {
+		case (TOKEN_INC):
+		case (TOKEN_DEC): return BP(0, 50);
+
+		default: return BP(0, 0);
+	}
+}
+
+BindingPower bindingpower_postfix(TokenKind kind) {
+	switch (kind) {
+		case (TOKEN_LPAREN): return BP(100, 0);
+
+		case (TOKEN_LBRACKET): return BP(100, 0);
+
+		case (TOKEN_AS): return BP(100, 0);
+
+		case (TOKEN_INC):
+		case (TOKEN_DEC): return BP(100, 0);
+
+		default: return BP(0, 0);
+	}
+}
+
 BindingPower bindingpower_infix(TokenKind kind) {
 	switch (kind) {
 		case (TOKEN_ASSIGN): return BP(1, 2);
@@ -21,18 +45,6 @@ BindingPower bindingpower_infix(TokenKind kind) {
 		
 		case (TOKEN_STAR):
 		case (TOKEN_SLASH): return BP(20, 21);
-
-		default: return BP(0, 0);
-	}
-}
-
-BindingPower bindingpower_postfix(TokenKind kind) {
-	switch (kind) {
-		case (TOKEN_LPAREN): return BP(100, 0);
-
-		case (TOKEN_LBRACKET): return BP(100, 0);
-
-		case (TOKEN_AS): return BP(100, 0);
 
 		default: return BP(0, 0);
 	}

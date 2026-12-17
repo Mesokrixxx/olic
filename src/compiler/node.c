@@ -87,6 +87,23 @@ void node_dump(const Node *node) {
 			}
 			break ;
 
+		case (NODE_LOOP):
+			print("loop ");
+			if (node->loop.cond) {
+				node_dump(node->loop.cond);
+				print(" ");
+			}
+			node_dump(node->loop.block);
+			break ;
+
+		case (NODE_BREAK):
+			print("break");
+			break ;
+
+		case (NODE_CONTINUE):
+			print("continue");
+			break ;
+
 		case (NODE_RETURN):
 			print("return ");
 			if (node->ret.value)
@@ -115,15 +132,13 @@ void node_dump(const Node *node) {
 			break ;
 
 		case (NODE_LUNARY):
-			print("{}(", token_kindSV(node->unary.op));
+			print("{}", token_kindSV(node->unary.op));
 			node_dump(node->unary.expr);
-			print(")");
 			break ;
 
 		case (NODE_RUNARY):
-			print("(");
 			node_dump(node->unary.expr);
-			print("){}", node->unary.expr);
+			print("{}", token_kindSV(node->unary.op));
 			break ;
 
 		case (NODE_ACCESS):
@@ -232,6 +247,11 @@ void node_destroyInner(Node *node) {
 			node_destroy(node->cond.cond);
 			node_destroy(node->cond.then);
 			node_destroy(node->cond.or);
+			break ;
+
+		case (NODE_LOOP):
+			node_destroy(node->loop.cond);
+			node_destroy(node->loop.block);
 			break ;
 
 		case (NODE_RETURN):

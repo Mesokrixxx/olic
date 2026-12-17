@@ -259,6 +259,10 @@ static Type *resolveUnary(Resolver *resolver, Node *node, ResolverScope *scope, 
 
 	Type *unaryTypeRet = unaryType;
 	switch (node->unary.op) {
+		case (TOKEN_INC):
+		case (TOKEN_DEC):
+			break ;
+
 		default:
 			unreachable();
 	}
@@ -480,6 +484,29 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 			if (node->cond.or) {
 				if (!resolveStatement(resolver, node->cond.or, scope, expectedReturnType, filePath))
 					return false;
+			}
+			break ;
+
+		case (NODE_LOOP):
+			if (node->loop.cond) {
+				Type *condType = resolveExpression(resolver, node->loop.cond, scope, nullptr, filePath);
+				if (!condType)
+					return false;
+				if (!addCastIfNeeded(resolver, &node->loop.cond, condType, resolver->primitiveTypes[ANY_BOOL], filePath))
+					return false;
+			}
+
+			resolver->isInLoop = true;
+			if (!resolveStatement(resolver, node->loop.block, scope, expectedReturnType, filePath))
+				return false;
+			resolver->isInLoop = false;
+			break ;
+
+		case (NODE_BREAK):
+		case (NODE_CONTINUE):
+			if (!resolver->isInLoop) {
+				resolverError(node, filePath, "out of loop keyword");
+				return false;
 			}
 			break ;
 
