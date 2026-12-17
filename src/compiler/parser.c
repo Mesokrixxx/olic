@@ -60,7 +60,6 @@ static bool parseRunary(Parser *parser, const Lexer *lexer, Node *dest, const ch
 				.args = args,
 			};
 
-			skip(parser);
 			if (peek(parser, lexer) != TOKEN_RPAREN) {
 				do {
 					Node *arg = handleExpression(parser, lexer, filePath);
