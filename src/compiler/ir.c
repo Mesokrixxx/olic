@@ -540,7 +540,7 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 				LLVMBuildCall2(ctx->builder, 
 					typeGetRef(ctx, node->call.caller->solvedType), callFn, 
 					ctx->fnArgsValsBuf, dynlist_size(ctx->fnArgsValsBuf), 
-					"call-tmp");
+					node->solvedType->kind == TYPE_VOID ? "" : "call-tmp");
 
 		case (NODE_BINARY):
 			return binaryTranslate(ctx, node, scope);
