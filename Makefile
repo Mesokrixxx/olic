@@ -5,7 +5,7 @@ CFLAGS = -Wall -Wextra -std=c23 -Iinclude
 LDFLAGS = -Llib -lshic
 
 SRC += src/main.c
-SRC += src/compiler/general.c
+SRC += src/compiler/general.c src/compiler/compileopt.c
 SRC += src/compiler/token.c src/compiler/bindingpower.c src/compiler/node.c src/compiler/type.c
 SRC += src/compiler/lexer.c
 SRC += src/compiler/parser.c src/compiler/resolver.c

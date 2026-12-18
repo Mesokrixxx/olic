@@ -3,99 +3,16 @@
 #include <llvm-c/Analysis.h>
 #include <llvm-c/Target.h>
 #include <llvm-c/TargetMachine.h>
+#include <llvm-c/Transforms/PassBuilder.h>
 #include "shic/container/map.h"
 #include "shic/debug/assert.h"
+#include "shic/error/error.h"
 #include "shic/io/print.h"
-#include "shic/memory/arena.h"
-
-typedef struct {
-	LLVMBasicBlockRef continueBlock;
-	LLVMBasicBlockRef breakBlock;
-} LoopCtx;
-
-typedef struct {
-	Allocator *allocator;
-	LLVMContextRef context;
-	LLVMModuleRef module;
-	LLVMBuilderRef builder;
-	LLVMBuilderRef allocaBuilder;
-	Dynlist(LoopCtx) loops;
-	Dynlist(LLVMTypeRef) fnArgsTypesBuf;
-	Dynlist(LLVMValueRef) fnArgsValsBuf;
-	Arena *arena;
-} IRContext;
 
 typedef struct irScope {
 	struct irScope *parent;
 	Map *values;
 } IRScope;
-
-static void targetMachineCreate(IRContext *ctx) {
-	char *triple = LLVMGetDefaultTargetTriple();
-	
-	char *err;
-	LLVMTargetRef target;
-	if (LLVMGetTargetFromTriple(triple, &target, &err)) {
-		error("target lookup failed: {}", err);
-		LLVMDisposeMessage(err);
-		LLVMDisposeMessage(triple);
-		unreachable();
-	}
-
-	LLVMTargetMachineRef tm = LLVMCreateTargetMachine(
-		target, triple,
-		"generic", "",
-		LLVMCodeGenLevelDefault,
-		LLVMRelocDefault,
-		LLVMCodeModelDefault);
-	LLVMSetTarget(ctx->module, triple);
-	LLVMSetModuleDataLayout(ctx->module, LLVMCreateTargetDataLayout(tm));
-	LLVMDisposeMessage(triple);
-}
-
-static IRContext *ircontext_create(Allocator *allocator) {
-	Dynlist(LoopCtx) loops;
-	dynlist_init(allocator, &loops);
-
-	Dynlist(LLVMTypeRef) fnArgsTypesBuf;
-	dynlist_init(allocator, &fnArgsTypesBuf);
-
-	Dynlist(LLVMValueRef) fnArgsValsBuf;
-	dynlist_init(allocator, &fnArgsValsBuf);
-
-	Arena *arena = arena_create(allocator, 1024);
-
-	IRContext *ctx = allocator_alloc(allocator, sizeof(IRContext));
-	*ctx = (IRContext){
-		.allocator = allocator,
-		.loops = loops,
-		.fnArgsTypesBuf = fnArgsTypesBuf,
-		.fnArgsValsBuf = fnArgsValsBuf,
-		.arena = arena
-	};
-
-	ctx->context = LLVMContextCreate();
-	ctx->module = LLVMModuleCreateWithNameInContext("oli-ir", ctx->context);
-	ctx->builder = LLVMCreateBuilderInContext(ctx->context);
-	ctx->allocaBuilder = LLVMCreateBuilderInContext(ctx->context);
-	
-	targetMachineCreate(ctx);
-	return ctx;
-}
-
-static void ircontext_destroy(IRContext *ctx) {
-	if (!ctx)
-		return ;
-	arena_destroy(ctx->arena);
-	dynlist_destroy(ctx->fnArgsValsBuf);
-	dynlist_destroy(ctx->fnArgsTypesBuf);
-	dynlist_destroy(ctx->loops);
-	LLVMDisposeBuilder(ctx->allocaBuilder);
-	LLVMDisposeBuilder(ctx->builder);
-	LLVMDisposeModule(ctx->module);
-	LLVMContextDispose(ctx->context);
-	allocator_free(ctx->allocator, ctx);
-}
 
 static IRScope *irscope_create(IRContext *context, IRScope *parent) {
 	Map *values = map_create(allocator(context->arena),
@@ -704,28 +621,131 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 	}
 }
 
-bool ir_translate(Allocator *allocator, const Parser *parser) {
-	IRContext *ctx = ircontext_create(allocator);
-	IRScope *mainScope = irscope_create(ctx, nullptr);
+static void translationBegin(IRContext *ctx) {
+	dynlist_clear(ctx->loops);
+	dynlist_clear(ctx->fnArgsTypesBuf);
+	dynlist_clear(ctx->fnArgsValsBuf);
+	arena_clear(ctx->arena);
 
+	if (ctx->module)
+		LLVMDisposeModule(ctx->module);
+	ctx->module = LLVMModuleCreateWithNameInContext("oli-ir", ctx->context);
+	LLVMSetTarget(ctx->module, ctx->triple);
+	LLVMSetModuleDataLayout(ctx->module, ctx->dataLayout);
+}
+
+IRContext *ircontext_create(Allocator *allocator) {
+	Dynlist(LoopCtx) loops;
+	dynlist_init(allocator, &loops);
+
+	Dynlist(LLVMTypeRef) fnArgsTypesBuf;
+	dynlist_init(allocator, &fnArgsTypesBuf);
+
+	Dynlist(LLVMValueRef) fnArgsValsBuf;
+	dynlist_init(allocator, &fnArgsValsBuf);
+
+	Arena *arena = arena_create(allocator, 1024);
+
+	IRContext *ctx = allocator_alloc(allocator, sizeof(IRContext));
+	*ctx = (IRContext){
+		.allocator = allocator,
+		.loops = loops,
+		.fnArgsTypesBuf = fnArgsTypesBuf,
+		.fnArgsValsBuf = fnArgsValsBuf,
+		.arena = arena
+	};
+
+	ctx->context = LLVMContextCreate();
+	ctx->builder = LLVMCreateBuilderInContext(ctx->context);
+	ctx->allocaBuilder = LLVMCreateBuilderInContext(ctx->context);
+	ctx->triple = LLVMGetDefaultTargetTriple();
+	
+	char *err;
+	LLVMTargetRef target;
+	if (LLVMGetTargetFromTriple(ctx->triple, &target, &err)) {
+		error("target lookup failed: {}", err);
+		LLVMDisposeMessage(err);
+		unreachable();
+	}
+
+	ctx->tm = LLVMCreateTargetMachine(
+		target, ctx->triple,
+		"generic", "",
+		LLVMCodeGenLevelDefault,
+		LLVMRelocDefault,
+		LLVMCodeModelDefault);
+	ctx->dataLayout = LLVMCreateTargetDataLayout(ctx->tm);
+	return ctx;
+}
+
+void ir_translate(IRContext *ctx, const Parser *parser) {
+	translationBegin(ctx);
+
+	IRScope *mainScope = irscope_create(ctx, nullptr);
 	dynlist_forEach(parser->nodes, it) {
 		const Node *current = *it.elem;
 
 		node_translate(ctx, current, mainScope, false);
 	}
+}
 
-	char *error = nullptr;
+bool ir_verify(IRContext *ctx) {
+	char *error;
+	
 	if(LLVMVerifyModule(ctx->module, LLVMReturnStatusAction, &error)) {
-		error("{}", error);
+		error_set("{}", error);
 		LLVMDisposeMessage(error);
-		ircontext_destroy(ctx);
 		return false;
 	}
-
-	char *ir = LLVMPrintModuleToString(ctx->module);
-	log("IR\n{}", ir);
-	LLVMDisposeMessage(ir);
-
-	ircontext_destroy(ctx);
 	return true;
+}
+
+void ir_dump(const IRContext *ctx) {
+	char *ir = 
+		LLVMPrintModuleToString(ctx->module);
+	print("{}", ir);
+	LLVMDisposeMessage(ir);
+}
+
+bool ir_optimize(IRContext *ctx) {
+	LLVMPassBuilderOptionsRef pbo = LLVMCreatePassBuilderOptions();
+	LLVMErrorRef error = LLVMRunPasses(ctx->module, "default<O3>", ctx->tm, pbo);
+
+	LLVMDisposePassBuilderOptions(pbo);
+	if (error) {
+		char *errMsg = LLVMGetErrorMessage(error);
+
+		error_set("{}", errMsg);
+		LLVMDisposeMessage(errMsg);
+		return false;
+	}
+	return true;
+}
+
+bool ir_emit(IRContext *ctx, const char *objPath) {
+	char *error;
+
+	if (LLVMTargetMachineEmitToFile(ctx->tm, ctx->module, objPath, LLVMObjectFile, &error)) {
+		error_set("{}", error);
+		LLVMDisposeMessage(error);
+		return false;
+	}
+	return true;
+}
+
+void ircontext_destroy(IRContext *ctx) {
+	if (!ctx)
+		return ;
+	arena_destroy(ctx->arena);
+	dynlist_destroy(ctx->fnArgsValsBuf);
+	dynlist_destroy(ctx->fnArgsTypesBuf);
+	dynlist_destroy(ctx->loops);
+	LLVMDisposeBuilder(ctx->allocaBuilder);
+	LLVMDisposeBuilder(ctx->builder);
+	LLVMDisposeMessage(ctx->triple);
+	LLVMDisposeTargetMachine(ctx->tm);
+	if (ctx->module)
+		LLVMDisposeModule(ctx->module);
+	LLVMContextDispose(ctx->context);
+	allocator_free(ctx->allocator, ctx);
 }
