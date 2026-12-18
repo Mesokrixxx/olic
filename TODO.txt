@@ -1,4 +1,5 @@
 - Stricter resolver to avoid simple errors
 - Avoid conversion of out-bound numbers (UINT64_MAX u64 -> u32)
-- Better error messages for resolver that point to the source file
+- Better error messages for resolver that point to the source file (should be done)
 - token_infoDump doesn't handle tabs
+- use ld instead of clang to link 
