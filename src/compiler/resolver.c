@@ -348,12 +348,20 @@ static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, 
 
 			dynlist_forEach(node->value.strct.values, it) {
 				Type *expectedValueType = expectedType->desc.strct.members[it.idx].type;
-				Type *valueType = resolveExpression(resolver, *it.elem, scope, expectedValueType, filePath);
+				Type *valueType = 
+					resolveExpression(
+						resolver, *it.elem, scope,
+						type_isAuto(expectedValueType) ? nullptr : expectedValueType, 
+						filePath);
 				if (!valueType)
 					return nullptr;
 
-				if (!addCastIfNeeded(resolver, it.elem, valueType, expectedValueType, filePath))
-					return nullptr;
+				if (!type_isAuto(expectedValueType)) {
+					if (!addCastIfNeeded(resolver, it.elem, valueType, expectedValueType, filePath))
+						return nullptr;
+				}
+				else
+					*expectedValueType = *valueType;
 			}
 			return expectedType;
 

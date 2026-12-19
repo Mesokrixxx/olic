@@ -417,11 +417,14 @@ static bool handleTypeStruct(Parser *parser, const Lexer *lexer, Node *dst, cons
 		if (tok->kind != TOKEN_IDENT)
 			return false;
 		member.name = tok->ident;
-		if (!expect(parser, lexer, TOKEN_COLON, filePath))
-			return false;
-		member.type = handleType(parser, lexer, filePath);
-		if (!member.type)
-			return false;
+		if (peek(parser, lexer) == TOKEN_COLON) {
+			skip(parser);
+			member.type = handleType(parser, lexer, filePath);
+			if (!member.type)
+				return false;
+		}
+		else
+			member.type = nodeTypeAuto(parser);
 		dynlist_pushBack(&members, &member);
 	} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
 	

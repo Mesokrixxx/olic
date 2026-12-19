@@ -1,5 +1,5 @@
 fn main() {
-    let a: { x: i32, y: i32 } = { 5, 10 }
+    let a: { x, y } = { 5, 10 }
     let b = a.x
 
     let x: {
