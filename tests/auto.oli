@@ -1,0 +1,16 @@
+
+fn tmp() {
+    return "Hello, World"
+}
+
+fn main() {
+    let x = 5
+    let y = 5.0
+    let z = y + x
+
+    let a = tmp
+    let b = a()
+    let c = b[0]
+
+    return 0
+}

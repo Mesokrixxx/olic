@@ -69,6 +69,10 @@ bool type_isDecimal(const Type *t) {
 	}
 }
 
+bool type_isAuto(const Type *t) {
+	return t->kind == TYPE_AUTO;
+}
+
 bool type_eq(const Type *t1, const Type *t2) {
 	if (t1->kind != t2->kind)
 		return false;
@@ -145,6 +149,10 @@ void type_dump(const Type *t) {
 	switch (t->kind) {
 		case (TYPE_VOID):
 			print("none");
+			break ;
+
+		case (TYPE_AUTO):
+			print("auto");
 			break ;
 
 		case (TYPE_PRIMITIVE):

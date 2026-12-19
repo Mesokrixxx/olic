@@ -149,7 +149,16 @@ void node_dump(const Node *node) {
 			break ;
 
 		case (NODE_TYPE):
+			if (node->solvedType) {
+				type_dump(node->solvedType);
+				break ;	
+			}
+
 			switch (node->type.kind) {
+				case (NODETYPE_AUTO):
+					print("auto");
+					break ;
+				
 				case (NODETYPE_DIRECT):
 					print("{}", node->type.name);
 					break ;
@@ -179,7 +188,7 @@ void node_dump(const Node *node) {
 		case (NODE_CAST):
 			print("(");
 			node_dump(node->cast.expr);
-			print(") as ");
+			print(" as ");
 			if (node->solvedType)
 				type_dump(node->solvedType);
 			else

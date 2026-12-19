@@ -18,19 +18,19 @@ static bool oliToObj(CompileOptions *opt, const char *inPath) {
 
 	if (!parser_parse(parser, lexer, inPath))
 		return false;
-	// log("--- PARSER ---");
-	// parser_dump(parser);
+	log("--- PARSER ---");
+	parser_dump(parser);
 
 	if (!resolver_resolve(resolver, parser, inPath))
 		return false;
-	// log("--- PARSER POST RESOLVE ---");
-	// parser_dump(parser);
+	log("--- PARSER POST RESOLVE ---");
+	parser_dump(parser);
 
 	ir_translate(ircontext, parser);
 	assert(ir_verify(ircontext), 
 		"IR\n{}", error_get());
-	// log("--- IR ---");
-	// ir_dump(ircontext);
+	log("--- IR ---");
+	ir_dump(ircontext);
 
 	if (opt->mode == COMPILE_RELEASE) {
 		assert(ir_optimize(ircontext),

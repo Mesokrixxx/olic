@@ -89,6 +89,7 @@ typedef struct {
 
 typedef struct {
 	enum {
+		NODETYPE_AUTO,
 		NODETYPE_DIRECT,
 		NODETYPE_FN,
 		NODETYPE_ARRAY,

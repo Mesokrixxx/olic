@@ -269,6 +269,15 @@ static Node *handleExpression(Parser *parser, const Lexer *lexer, const char *fi
 	return node;
 }
 
+static Node *nodeTypeAuto(Parser *parser) {
+	Node *node = node_create(parser->allocator, NODE_TYPE);
+
+	node->type = (NodeType){
+		.kind = NODETYPE_AUTO,
+	};
+	return node;
+}
+
 static Node *handleType(Parser *parser, const Lexer *lexer, const char *filePath);
 
 static bool handleTypeDirectOrArray(Parser *parser, const Lexer *lexer, Node *dst, const char *filePath) {
@@ -406,17 +415,16 @@ static Node *handleLet(Parser *parser, const Lexer *lexer, const char *filePath)
 
 	node->let.declName = tok->ident;
 
-	tok = expect(parser, lexer, TOKEN_COLON, filePath);
-	if (!tok) {
-		node_destroy(node);
-		return nullptr;
+	if (peek(parser, lexer) == TOKEN_COLON) {
+		skip(parser);
+		node->let.type = handleType(parser, lexer, filePath);
+		if (!node->let.type) {
+			node_destroy(node);
+			return nullptr;
+		}
 	}
-
-	node->let.type = handleType(parser, lexer, filePath);
-	if (!node->let.type) {
-		node_destroy(node);
-		return nullptr;
-	}
+	else
+		node->let.type = nodeTypeAuto(parser);
 
 	if (peek(parser, lexer) == TOKEN_ASSIGN) {
 		skip(parser);
@@ -623,16 +631,16 @@ static Node *handleFn(Parser *parser, const Lexer *lexer, const char *filePath) 
 	else
 		skip(parser);
 
-	if (!expect(parser, lexer, TOKEN_COLON, filePath)) {
-		node_destroy(node);
-		return nullptr;
+	if (peek(parser, lexer) == TOKEN_COLON) {
+		skip(parser);
+		node->fn.returnType = handleType(parser, lexer, filePath);
+		if (!node->fn.returnType) {
+			node_destroy(node);
+			return nullptr;
+		}
 	}
-
-	node->fn.returnType = handleType(parser, lexer, filePath);
-	if (!node->fn.returnType) {
-		node_destroy(node);
-		return nullptr;
-	}
+	else
+		node->fn.returnType = nodeTypeAuto(parser);
 
 	if (peek(parser, lexer) == TOKEN_LCBRACKET) {
 		skip(parser);

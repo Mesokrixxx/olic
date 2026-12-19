@@ -71,6 +71,10 @@ static Type *typeFromNode(Resolver *resolver, Node *node, const char *filePath) 
 	Type *type = nullptr;
 	
 	switch (nodetype.kind) {
+		case (NODETYPE_AUTO):
+			type = type_create(allocator(resolver->arena), TYPE_AUTO);
+			break ;
+
 		case (NODETYPE_DIRECT):
 			Type **cachedTypePtr = map_get(resolver->types, &nodetype.name);
 			
@@ -119,6 +123,7 @@ static void typesInit(Resolver *resolver) {
 		TypeKind typeKind;
 	} BUILTINS[] = {
 		{ .name = STRINGVIEW("none"), .typeKind = TYPE_VOID },
+		{ .name = STRINGVIEW("auto"), .typeKind = TYPE_AUTO },
 	};
 
 	map_clear(resolver->types);
@@ -412,12 +417,24 @@ static Type *resolveExpression(Resolver *resolver, Node *node, ResolverScope *sc
 static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scope, Type *expectedReturnType, const char *filePath) {
 	switch (node->kind) {
 		case (NODE_FN):
+			const bool fnIsMain = stringview_eq(node->fn.name, STRINGVIEW("main"));
+
 			Type *fnRetType = typeFromNode(resolver, node->fn.returnType, filePath);
 			if (!fnRetType)
 				return false;
-			Type *fnType = type_function(allocator(resolver->arena), fnRetType);
 
-			fnType->desc.fn.retType = fnRetType;
+			if (fnIsMain) {
+				Type *typeI32 = type_primitive(allocator(resolver->arena), ANY_I32);
+
+				if (type_isAuto(fnRetType))
+					*fnRetType = *typeI32;
+				else if (!type_eq(fnRetType, typeI32)) {
+					resolverError(node, filePath, "main return type must be i32");
+					return false;
+				}
+			}
+			
+			Type *fnType = type_function(allocator(resolver->arena), fnRetType);
 			
 			ResolverScope *argScope = scopeCreate(resolver, scope);
 			dynlist_forEach(node->fn.args, it) {
@@ -439,6 +456,10 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 			if (node->fn.block) {
 				if (!resolveStatement(resolver, node->fn.block, argScope, fnRetType, filePath))
 					return false;
+			}
+			else if (type_isAuto(fnRetType)) {
+				resolverError(node, filePath, "canno't infer function return type");
+				return false;
 			}
 			node->solvedType = fnType;
 			break ;
@@ -464,9 +485,18 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 				if (!letExprType)
 					return false;
 
-				if (!addCastIfNeeded(resolver, &node->let.expr, letExprType, letType, filePath))
-					return false;
+				if (!type_isAuto(letType)) {
+					if (!addCastIfNeeded(resolver, &node->let.expr, letExprType, letType, filePath))
+						return false;
+				}
+				else
+					*letType = *letExprType;
 			}
+			else if (type_isAuto(letType)) {
+				resolverError(node, filePath, "canno't infer type for new variable");
+				return false;
+			}
+
 			scopeAdd(scope, node->let.declName, letType);
 			node->solvedType = letType;
 			break ;
@@ -518,12 +548,20 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 				return false;
 			}
 		
-			Type *retExprType = resolveExpression(resolver, node->ret.value, scope, expectedReturnType, filePath);
+			Type *retExprType = 
+				resolveExpression(
+					resolver, node->ret.value, scope, 
+					type_isAuto(expectedReturnType) ? nullptr : expectedReturnType, 
+					filePath);
 			if (!retExprType)
 				return false;
 
-			if (!addCastIfNeeded(resolver, &node->ret.value, retExprType, expectedReturnType, filePath))
-				return false;
+			if (!type_isAuto(expectedReturnType)) {
+				if (!addCastIfNeeded(resolver, &node->ret.value, retExprType, expectedReturnType, filePath))
+					return false;
+			}
+			else
+				*expectedReturnType = *retExprType;
 			break ;
 
 		default:
