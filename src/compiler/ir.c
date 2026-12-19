@@ -9,6 +9,11 @@
 #include "shic/error/error.h"
 #include "shic/io/print.h"
 
+typedef struct {
+	LLVMValueRef value;
+	bool isFunction;
+} IRValue;
+
 typedef struct irScope {
 	struct irScope *parent;
 	Map *values;
@@ -16,7 +21,7 @@ typedef struct irScope {
 
 static IRScope *irscope_create(IRContext *context, IRScope *parent) {
 	Map *values = map_create(allocator(context->arena),
-		sizeof(StringView), sizeof(LLVMValueRef),
+		sizeof(StringView), sizeof(IRValue),
 		map_stringviewHash, map_stringviewCmp);
 
 	IRScope *scope = arena_alloc(context->arena, sizeof(IRScope));
@@ -28,16 +33,20 @@ static IRScope *irscope_create(IRContext *context, IRScope *parent) {
 	return scope;
 }
 
-static void irscope_add(IRScope *scope, StringView name, LLVMValueRef value) {
-	map_insert(scope->values, &name, &value);
+static void irscope_addVar(IRScope *scope, StringView name, LLVMValueRef alloca) {
+	map_insert(scope->values, &name, &(IRValue){ .value = alloca });
 }
 
-static LLVMValueRef irscope_get(IRScope *scope, StringView name) {
-	LLVMValueRef *valuePtr = map_get(scope->values, &name);
+static void irscope_addFn(IRScope *scope, StringView name, LLVMValueRef fn) {
+	map_insert(scope->values, &name, &(IRValue){ .value = fn, .isFunction = true });
+}
+
+static IRValue *irscope_get(IRScope *scope, StringView name) {
+	IRValue *valuePtr = map_get(scope->values, &name);
 
 	assert(valuePtr || (!valuePtr && scope->parent),
 		"couldn't find '{}'", name);
-	return valuePtr ? *valuePtr : irscope_get(scope->parent, name);
+	return valuePtr ? valuePtr : irscope_get(scope->parent, name);
 }
 
 static LLVMTypeRef typeGetPrimitiveRef(IRContext *ctx, AnyKind kind) {
@@ -441,7 +450,7 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 				LLVMAddFunction(ctx->module, "", fnTref);
 			LLVMSetValueName2(fn, node->fn.name.str, node->fn.name.len);
 
-			irscope_add(scope, node->fn.name, fn);
+			irscope_addFn(scope, node->fn.name, fn);
 
 			if (!node->fn.block)
 				return nullptr;
@@ -461,7 +470,7 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 					LLVMBuildAlloca(ctx->allocaBuilder, typeGetStorageRef(ctx, node->fn.args[it.idx]->solvedType), "");
 				LLVMSetValueName2(argAlloca, current->arg.name.str, current->arg.name.len);
 				LLVMBuildStore(ctx->builder, LLVMGetParam(fn, it.idx), argAlloca);
-				irscope_add(argScope, current->arg.name, argAlloca);
+				irscope_addVar(argScope, current->arg.name, argAlloca);
 			}
 			node_translate(ctx, node->fn.block, argScope, false);
 			
@@ -497,7 +506,7 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 					node_translate(ctx, node->let.expr, scope, false);
 				LLVMBuildStore(ctx->builder, newVarRef, newVarAlloca);
 			}
-			irscope_add(scope, node->let.declName, newVarAlloca);
+			irscope_addVar(scope, node->let.declName, newVarAlloca);
 			return nullptr;
 		
 		case (NODE_COND):
@@ -527,7 +536,8 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 			return nullptr;
 
 		case (NODE_CALL):
-			LLVMValueRef callFn = node_translate(ctx, node->call.caller, scope, true);
+			LLVMValueRef callFn = node_translate(ctx, node->call.caller, scope, false);
+			LLVMTypeRef callFnType = typeGetRef(ctx, node->call.caller->solvedType);
 			
 			dynlist_clear(ctx->fnArgsValsBuf);
 			dynlist_forEach(node->call.args, it) {
@@ -538,7 +548,7 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 
 			return 
 				LLVMBuildCall2(ctx->builder, 
-					typeGetRef(ctx, node->call.caller->solvedType), callFn, 
+					callFnType, callFn, 
 					ctx->fnArgsValsBuf, dynlist_size(ctx->fnArgsValsBuf), 
 					node->solvedType->kind == TYPE_VOID ? "" : "call-tmp");
 
@@ -607,11 +617,11 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 				: LLVMBuildFPToUI(ctx->builder, castExpr, dstRef, "decimal-uint-cast");
 
 		case (NODE_VAR):
-			LLVMValueRef var = irscope_get(scope, node->var);
+			IRValue *var = irscope_get(scope, node->var);
 			
-			if (needAddr || node->solvedType->kind == TYPE_FUNCTION)
-				return var;
-			return LLVMBuildLoad2(ctx->builder, typeGetStorageRef(ctx, node->solvedType), var, "load-tmp");
+			if (needAddr || var->isFunction)
+				return var->value;
+			return LLVMBuildLoad2(ctx->builder, typeGetStorageRef(ctx, node->solvedType), var->value, "load-tmp");
 
 		case (NODE_VALUE):
 			return valueTranslate(ctx, node, scope);
