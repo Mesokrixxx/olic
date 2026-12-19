@@ -22,6 +22,10 @@ Type *type_create(Allocator *allocator, TypeKind kind) {
 			dynlist_init(allocator, &type->desc.fn.argTypes);
 			break ;
 
+		case (TYPE_STRUCT):
+			dynlist_init(allocator, &type->desc.strct.members);
+			break ;
+
 		default:
 			break ;
 	}
@@ -47,6 +51,26 @@ Type *type_array(Allocator *allocator, Type *elemKind) {
 		type_create(allocator, TYPE_ARRAY);
 	type->desc.array.elemType = elemKind;
 	return type;
+}
+
+bool type_structAddMember(Type *dest, Type *member, StringView name) {
+	if (type_structGetMember(dest, name))
+		return false;
+
+	dynlist_pushBack(&dest->desc.strct.members, 
+		(&(TypeDescStruct){
+			.type = member,
+			.name = name,
+		}));
+	return true;
+}
+
+Type *type_structGetMember(const Type *t, StringView name) {
+	dynlist_forEach(t->desc.strct.members, it) {
+		if (stringview_eq(it.elem->name, name))
+			return it.elem->type;
+	}
+	return nullptr;
 }
 
 bool type_isSigned(const Type *t) {
@@ -93,6 +117,19 @@ bool type_eq(const Type *t1, const Type *t2) {
 
 		case (TYPE_ARRAY):
 			return type_eq(t1->desc.array.elemType, t2->desc.array.elemType);
+
+		case (TYPE_STRUCT):
+			if (dynlist_size(t1->desc.strct.members) != dynlist_size(t2->desc.strct.members))
+				return false;
+			dynlist_forEach(t1->desc.strct.members, it) {
+				TypeDescStruct *t2Member = &t2->desc.strct.members[it.idx];
+
+				if (!stringview_eq(it.elem->name, t2Member->name))
+					return false;
+				if (!type_eq(it.elem->type, t2Member->type))
+					return false;
+			}
+			return true;
 		
 		default:
 			return true;
@@ -103,10 +140,7 @@ bool type_castable(const Type *t1, const Type *t2) {
 	if (t1->kind == TYPE_PRIMITIVE && t2->kind == TYPE_PRIMITIVE)
 		return primitiveIsNumber(t1) && primitiveIsNumber(t2);
 
-	if (t1->kind == TYPE_ARRAY && t2->kind == TYPE_ARRAY)
-		return type_eq(t1->desc.array.elemType, t2->desc.array.elemType);
-
-	return false;
+	return type_eq(t1, t2);
 }
 
 Type *type_common(Type *t1, Type *t2) {
@@ -176,6 +210,22 @@ void type_dump(const Type *t) {
 			print("[]");
 			break ;
 
+		case (TYPE_STRUCT):
+			if (!dynlist_size(t->desc.strct.members)) {
+				print("{}");
+				break ;
+			}
+
+			print("{ ");
+			dynlist_forEach(t->desc.strct.members, it) {
+				print("{}: ", it.elem->name);
+				type_dump(it.elem->type);
+				if (it.idx + 1 != it.end)
+					print(", ");
+			}
+			print(" }");
+			break ;
+
 		default:
 			unreachable();
 	}
@@ -186,7 +236,20 @@ void type_destroy(Type *type) {
 		return ;
 	switch (type->kind) {
 		case (TYPE_FUNCTION):
+			dynlist_forEach(type->desc.fn.argTypes, it)
+				type_destroy(*it.elem);
 			dynlist_destroy(type->desc.fn.argTypes);
+			type_destroy(type->desc.fn.retType);
+			break ;
+
+		case (TYPE_ARRAY):
+			type_destroy(type->desc.array.elemType);
+			break ;
+
+		case (TYPE_STRUCT):
+			dynlist_forEach(type->desc.strct.members, it)
+				type_destroy(it.elem->type);
+			dynlist_destroy(type->desc.strct.members);
 			break ;
 			
 		default:

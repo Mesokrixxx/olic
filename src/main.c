@@ -35,8 +35,8 @@ static bool oliToObj(CompileOptions *opt, const char *inPath) {
 	if (opt->mode == COMPILE_RELEASE) {
 		assert(ir_optimize(ircontext),
 			"IR OPTIMIZATION\n{}", error_get());
-		// log("--- OPTIMIZED IR ---");
-		// ir_dump(ircontext);
+		log("--- OPTIMIZED IR ---");
+		ir_dump(ircontext);
 	}
 
 	assert(ir_emit(ircontext, objPath), 

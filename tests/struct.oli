@@ -1,0 +1,11 @@
+fn main() {
+    let a: { x: i32, y: i32 } = { 5, 10 }
+    let b = a.x
+
+    let x: {
+        x: f64,
+        y: f32
+    } = { b, a.y }
+
+    return x.x
+}

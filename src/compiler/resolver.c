@@ -90,15 +90,13 @@ static Type *typeFromNode(Resolver *resolver, Node *node, const char *filePath) 
 			if (!retType)
 				return nullptr;
 
-			Type *fnType = type_function(allocator(resolver->arena), retType);
-			
+			type = type_function(allocator(resolver->arena), retType);
 			dynlist_forEach(nodetype.fn.args, it) {
 				Type *argType = typeFromNode(resolver, *it.elem, filePath);
-
-				dynlist_pushBack(&fnType->desc.fn.argTypes, &argType);
+				if (!argType)
+					return nullptr;
+				dynlist_pushBack(&type->desc.fn.argTypes, &argType);
 			}
-			
-			type = fnType;
 			break ;
 
 		case (NODETYPE_ARRAY):
@@ -107,6 +105,19 @@ static Type *typeFromNode(Resolver *resolver, Node *node, const char *filePath) 
 				return nullptr;
 
 			type = type_array(allocator(resolver->arena), elemType);
+			break ;
+
+		case (NODETYPE_STRUCT):
+			type = type_create(allocator(resolver->arena), TYPE_STRUCT);
+			dynlist_forEach(node->type.strct.members, it) {
+				Type *valueType = typeFromNode(resolver, it.elem->type, filePath);
+				if (!valueType)
+					return nullptr;
+				if (!type_structAddMember(type, valueType, it.elem->name)) {
+					resolverError(node, filePath, "member already exists");
+					return nullptr;
+				}
+			}
 			break ;
 
 		default:
@@ -324,6 +335,28 @@ static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, 
 
 			return elemExpected ? expectedType : type_array(allocator(resolver->arena), common);
 
+		case (NODEVALUE_STRUCT):
+			if (!expectedType || expectedType->kind != TYPE_STRUCT) {
+				resolverError(node, filePath, "structure can't be infered");
+				return nullptr;
+			}
+
+			if (dynlist_size(expectedType->desc.strct.members) != dynlist_size(node->value.strct.values)) {
+				resolverError(node, filePath, "structure member count mismatch");
+				return nullptr;
+			}
+
+			dynlist_forEach(node->value.strct.values, it) {
+				Type *expectedValueType = expectedType->desc.strct.members[it.idx].type;
+				Type *valueType = resolveExpression(resolver, *it.elem, scope, expectedValueType, filePath);
+				if (!valueType)
+					return nullptr;
+
+				if (!addCastIfNeeded(resolver, it.elem, valueType, expectedValueType, filePath))
+					return nullptr;
+			}
+			return expectedType;
+
 		default:
 			unreachable();
 	}
@@ -365,22 +398,38 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 		case (NODE_RUNARY):
 			return resolveUnary(resolver, node, scope, filePath);
 
+		case (NODE_ACCESS_ARRAY):
+			Type *fromTypeArray = resolveExpression(resolver, node->accessArray.from, scope, nullptr, filePath);
+			if (!fromTypeArray)
+				return nullptr;
+			if (fromTypeArray->kind != TYPE_ARRAY) {
+				resolverError(node, filePath, "accessing non-array value");
+				return nullptr;
+			}
+
+			Type *indexTypeArray = resolveExpression(resolver, node->accessArray.index, scope, resolver->primitiveTypes[ANY_U64], filePath);
+			if (!indexTypeArray)
+				return nullptr;
+			if (!addCastIfNeeded(resolver, &node->accessArray.index, indexTypeArray, resolver->primitiveTypes[ANY_U64], filePath))
+				return nullptr;
+
+			return fromTypeArray->desc.array.elemType;
+
 		case (NODE_ACCESS):
 			Type *fromType = resolveExpression(resolver, node->access.from, scope, nullptr, filePath);
 			if (!fromType)
 				return nullptr;
-			if (fromType->kind != TYPE_ARRAY) {
-				resolverError(node, filePath, "accessing non-array type");
+			if (fromType->kind != TYPE_STRUCT) {
+				resolverError(node, filePath, "accessing non accessable value");
 				return nullptr;
 			}
 
-			Type *indexType = resolveExpression(resolver, node->access.index, scope, nullptr, filePath);
-			if (!indexType)
+			Type *memberType = type_structGetMember(fromType, node->access.accessing);
+			if (!memberType) {
+				resolverError(node, filePath, "no such member in struct");
 				return nullptr;
-			if (!addCastIfNeeded(resolver, &node->access.index, indexType, resolver->primitiveTypes[ANY_U64], filePath))
-				return nullptr;
-
-			return fromType->desc.array.elemType;
+			}
+			return memberType;
 
 		case (NODE_CAST):
 			Type *castType = typeFromNode(resolver, node->cast.type, filePath);
@@ -497,7 +546,7 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 				return false;
 			}
 
-			scopeAdd(scope, node->let.declName, letType);
+			scopeAdd(scope, node->let.name, letType);
 			node->solvedType = letType;
 			break ;
 

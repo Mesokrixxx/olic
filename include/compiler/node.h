@@ -20,6 +20,7 @@ typedef enum : u8 {
 	NODE_BINARY,
 	NODE_LUNARY,
 	NODE_RUNARY,
+	NODE_ACCESS_ARRAY,
 	NODE_ACCESS,
 	NODE_TYPE,
 	NODE_CAST,
@@ -46,7 +47,7 @@ typedef struct {
 } NodeBlock;
 
 typedef struct {
-	StringView declName;
+	StringView name;
 	Node *type;
 	Node *expr;
 } NodeLet;
@@ -85,7 +86,17 @@ typedef struct {
 typedef struct {
 	Node *from;
 	Node *index;
+} NodeAccessArray;
+
+typedef struct {
+	Node *from;
+	StringView accessing;
 } NodeAccess;
+
+typedef struct {
+	StringView name;
+	Node *type;
+} NodeTypeStructMember;
 
 typedef struct {
 	enum {
@@ -93,11 +104,13 @@ typedef struct {
 		NODETYPE_DIRECT,
 		NODETYPE_FN,
 		NODETYPE_ARRAY,
+		NODETYPE_STRUCT
 	} kind;
 	union {
 		StringView name;
 		struct { Node *retType; Dynlist(Node *) args; } fn;
 		struct { Node *elemType; } array;
+		struct { Dynlist(NodeTypeStructMember) members; } strct;
 	};
 } NodeType;
 
@@ -110,10 +123,12 @@ typedef struct {
 	enum {
 		NODEVALUE_DIRECT,
 		NODEVALUE_ARRAY,
+		NODEVALUE_STRUCT,
 	} kind;
 	union {
 		Any direct;
 		struct { Dynlist(Node *) values; } array;
+		struct { Dynlist(Node *) values; } strct;
 	};
 } NodeValue;
 
@@ -131,6 +146,7 @@ typedef struct node {
 		NodeCall call;
 		NodeBinary binary;
 		NodeUnary unary;
+		NodeAccessArray accessArray;
 		NodeAccess access;
 		NodeType type;
 		NodeCast cast;

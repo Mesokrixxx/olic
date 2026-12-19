@@ -86,6 +86,7 @@ static LLVMTypeRef typeGetRef(IRContext *ctx, Type *type) {
 			LLVMTypeRef retType = typeGetStorageRef(ctx, type->desc.fn.retType);
 
 			dynlist_clear(ctx->fnArgsTypesBuf);
+			dynlist_reserve(&ctx->fnArgsTypesBuf, dynlist_size(type->desc.fn.argTypes));
 			dynlist_forEach(type->desc.fn.argTypes, it) {
 				LLVMTypeRef argType = typeGetStorageRef(ctx, *it.elem);
 
@@ -102,6 +103,19 @@ static LLVMTypeRef typeGetRef(IRContext *ctx, Type *type) {
 				LLVMInt64TypeInContext(ctx->context),
 			};
 			return LLVMStructTypeInContext(ctx->context, fatPointerElems, 2, false);
+
+		case (TYPE_STRUCT):
+			Dynlist(TypeDescStruct) members = type->desc.strct.members;
+			u64 memberCount = dynlist_size(members);
+
+			dynlist_clear(ctx->structTypesBuf);
+			dynlist_reserve(&ctx->structTypesBuf, memberCount);
+			dynlist_forEach(members, it) {
+				LLVMTypeRef memberType = typeGetStorageRef(ctx, it.elem->type);
+
+				dynlist_pushBack(&ctx->structTypesBuf, &memberType);
+			}
+			return LLVMStructTypeInContext(ctx->context, ctx->structTypesBuf, memberCount, false);  
 
 		default:
 			unreachable();
@@ -438,8 +452,27 @@ static LLVMValueRef valueTranslate(IRContext *ctx, const Node *node, IRScope *sc
 		case (NODEVALUE_ARRAY):
 			return valueArrayTranslate(ctx, node, scope);
 
+		case (NODEVALUE_STRUCT):
+			LLVMTypeRef strct = typeGetRef(ctx, node->solvedType);
+			LLVMValueRef strctValue = LLVMGetUndef(strct);
+
+			dynlist_forEach(node->value.strct.values, it) {
+				LLVMValueRef value = node_translate(ctx, *it.elem, scope, false);
+
+				strctValue = LLVMBuildInsertValue(ctx->builder, strctValue, value, it.idx, "struct.tmp");
+			}
+			return strctValue;
+
 		default: unreachable();
 	}
+}
+
+static u64 structGetMemberIdx(const Type *t, StringView name) {
+	dynlist_forEach(t->desc.strct.members, it) {
+		if (stringview_eq(it.elem->name, name))
+			return it.idx;
+	}
+	unreachable();
 }
 
 static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *scope, bool needAddr) {
@@ -499,14 +532,14 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 		case (NODE_LET):
 			LLVMValueRef newVarAlloca = 
 				LLVMBuildAlloca(ctx->allocaBuilder, typeGetStorageRef(ctx, node->solvedType), "");
-			LLVMSetValueName2(newVarAlloca, node->let.declName.str, node->let.declName.len);
+			LLVMSetValueName2(newVarAlloca, node->let.name.str, node->let.name.len);
 			
 			if (node->let.expr) {
 				LLVMValueRef newVarRef = 
 					node_translate(ctx, node->let.expr, scope, false);
 				LLVMBuildStore(ctx->builder, newVarRef, newVarAlloca);
 			}
-			irscope_addVar(scope, node->let.declName, newVarAlloca);
+			irscope_addVar(scope, node->let.name, newVarAlloca);
 			return nullptr;
 		
 		case (NODE_COND):
@@ -540,6 +573,7 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 			LLVMTypeRef callFnType = typeGetRef(ctx, node->call.caller->solvedType);
 			
 			dynlist_clear(ctx->fnArgsValsBuf);
+			dynlist_reserve(&ctx->fnArgsValsBuf, dynlist_size(node->call.args));
 			dynlist_forEach(node->call.args, it) {
 				LLVMValueRef arg = node_translate(ctx, *it.elem, scope, false);
 
@@ -561,17 +595,32 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 		case (NODE_RUNARY):
 			return runaryTranslate(ctx, node, scope);
 
-		case (NODE_ACCESS):
+		case (NODE_ACCESS_ARRAY):
 			LLVMTypeRef elemTRef = typeGetStorageRef(ctx, node->solvedType);
-			LLVMValueRef fp = node_translate(ctx, node->access.from, scope, false);
+			LLVMValueRef fp = node_translate(ctx, node->accessArray.from, scope, false);
 			LLVMValueRef data = LLVMBuildExtractValue(ctx->builder, fp, 0, "access.data");
-			LLVMValueRef index = node_translate(ctx, node->access.index, scope, false);
+			LLVMValueRef index = node_translate(ctx, node->accessArray.index, scope, false);
 
 			LLVMValueRef elemPtr = LLVMBuildGEP2(ctx->builder, elemTRef, data, &index, 1, "access.ptr");
 			
 			if (needAddr)
 				return elemPtr;
 			return LLVMBuildLoad2(ctx->builder, elemTRef, elemPtr, "access.elem");
+
+		case (NODE_ACCESS):
+			Type *structType = node->access.from->solvedType;
+			u64 idx = structGetMemberIdx(structType, node->access.accessing);
+			LLVMTypeRef structRef = typeGetRef(ctx, structType);
+
+			if (needAddr) {
+				LLVMValueRef basePtr = 
+					node_translate(ctx, node->access.from, scope, true);
+				return LLVMBuildStructGEP2(ctx->builder, structRef, basePtr, idx, "field.ptr");
+			}
+
+			LLVMValueRef base = 
+				node_translate(ctx, node->access.from, scope, false);
+			return LLVMBuildExtractValue(ctx->builder, base, idx, "field");
 
 		case (NODE_CAST):
 			LLVMValueRef castExpr = node_translate(ctx, node->cast.expr, scope, false);
@@ -648,6 +697,9 @@ IRContext *ircontext_create(Allocator *allocator) {
 	Dynlist(LoopCtx) loops;
 	dynlist_init(allocator, &loops);
 
+	Dynlist(LLVMTypeRef) structTypesBuf;
+	dynlist_init(allocator, &structTypesBuf);
+
 	Dynlist(LLVMTypeRef) fnArgsTypesBuf;
 	dynlist_init(allocator, &fnArgsTypesBuf);
 
@@ -660,6 +712,7 @@ IRContext *ircontext_create(Allocator *allocator) {
 	*ctx = (IRContext){
 		.allocator = allocator,
 		.loops = loops,
+		.structTypesBuf = structTypesBuf,
 		.fnArgsTypesBuf = fnArgsTypesBuf,
 		.fnArgsValsBuf = fnArgsValsBuf,
 		.arena = arena
@@ -749,6 +802,7 @@ void ircontext_destroy(IRContext *ctx) {
 	arena_destroy(ctx->arena);
 	dynlist_destroy(ctx->fnArgsValsBuf);
 	dynlist_destroy(ctx->fnArgsTypesBuf);
+	dynlist_destroy(ctx->structTypesBuf);
 	dynlist_destroy(ctx->loops);
 	LLVMDisposeBuilder(ctx->allocaBuilder);
 	LLVMDisposeBuilder(ctx->builder);

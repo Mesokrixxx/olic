@@ -77,7 +77,7 @@ bool lexer_tokenize(Lexer *lexer, const File *file, const char *filePath) {
 			tok.info.length = sv.len;
 		}
 
-		else if (c == '.' || isdigit(c)) {
+		else if ((c == '.' && isdigit(content[i + 1])) || isdigit(c)) {
 			const char *start = content + i;
 			const char *end = nullptr;
 
