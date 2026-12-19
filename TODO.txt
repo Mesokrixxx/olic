@@ -5,4 +5,3 @@
 - token_infoDump doesn't handle tabs
 - use ld instead of clang to link 
 - allow auto return type of forward declared function and infer based on body
-- isInLoop boolean doesn't work as expected if a loop is in a loop for exemple (really edgy)

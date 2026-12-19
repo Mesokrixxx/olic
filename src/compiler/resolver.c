@@ -583,15 +583,15 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 					return false;
 			}
 
-			resolver->isInLoop = true;
+			resolver->loopDepth++;
 			if (!resolveStatement(resolver, node->loop.block, scope, expectedReturnType, filePath))
 				return false;
-			resolver->isInLoop = false;
+			resolver->loopDepth--;
 			break ;
 
 		case (NODE_BREAK):
 		case (NODE_CONTINUE):
-			if (!resolver->isInLoop) {
+			if (!resolver->loopDepth) {
 				resolverError(node, filePath, "out of loop keyword");
 				return false;
 			}
