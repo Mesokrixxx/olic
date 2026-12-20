@@ -8,14 +8,36 @@ static StringView getLine(const char *str) {
 	return stringview_rchop(stringview_getLine(str), 1);
 }
 
+static bool escapeDecode(char c, char *out) {
+	switch (c) {
+		case ('\\'): *out = '\\'; return true;
+		case ('a'): *out = '\a'; return true;
+		case ('b'): *out = '\b'; return true;
+		case ('t'): *out = '\t'; return true;
+		case ('n'): *out = '\n'; return true;
+		case ('v'): *out = '\v'; return true;
+		case ('f'): *out = '\f'; return true;
+		case ('r'): *out = '\r'; return true;
+		case ('0'): *out = '\0'; return true;
+		case ('\''): *out = '\''; return true;
+		case ('"'): *out = '"'; return true;
+		default:
+			return false;
+	}
+}
+
 Lexer *lexer_create(Allocator *allocator) {
 	Dynlist(Token) tokens;
 	dynlist_init(allocator, &tokens, 32);
+
+	Dynlist(String) strings;
+	dynlist_init(allocator, &strings);
 
 	Lexer *lexer = allocator_alloc(allocator, sizeof(Lexer));
 	*lexer = (Lexer){
 		.allocator = allocator,
 		.tokens = tokens,
+		.strings = strings,
 	};
 
 	return lexer;
@@ -110,23 +132,15 @@ bool lexer_tokenize(Lexer *lexer, const File *file, const char *filePath) {
 			}
 
 			else if (content[i] == '\\') {
+				char escapedChar;
+
 				i++;
-				switch (content[i++]) {
-					case ('\\'): value = '\\'; break ;
-					case ('a'): value = '\a'; break ;
-					case ('b'): value = '\b'; break ;
-					case ('t'): value = '\t'; break ;
-					case ('n'): value = '\n'; break ;
-					case ('v'): value = '\v'; break ;
-					case ('f'): value = '\f'; break ;
-					case ('r'): value = '\r'; break ;
-					case ('0'): value = '\0'; break ;
-					case ('\''): value = '\''; break ;
-					default:
-						error("[{}] invalid escape character constant", filePath);
-						token_infoDump(&tok);
-						return false;
+				if (!escapeDecode(content[i++], &escapedChar)) {
+					error("[{}] invalid escape character constant", filePath);
+					token_infoDump(&tok);
+					return false;
 				}
+				value = escapedChar;
 			}
 
 			else
@@ -143,24 +157,46 @@ bool lexer_tokenize(Lexer *lexer, const File *file, const char *filePath) {
 		}
 
 		else if (c == '"') {
+			const char *start = content + i;
 			tok.kind = TOKEN_VALUE;
 			i++;
 			
-			StringView string = { .str = content + i, };
+			String decoded;
+			string_init(lexer->allocator, &decoded, nullptr, 16);
 
-			while (content[i] != '"') {
-				if (!content[i] || content[i] == '\n') {
+			while (true) {
+				char c = content[i];
+				if (!c || c == '\n') {
 					tok.info.length = (content + i) - tok.info.lineSV.str;
 					error("[{}] unclosed string", filePath);
 					token_infoDump(&tok);
 					return false;
 				}
+				if (c == '"')
+					break ;
+
 				i++;
+				if (c == '\\') {
+					char escapedChar;
+					
+					if (!escapeDecode(content[i++], &escapedChar)) {
+						error("[{}] invalid escape character constant", filePath);
+						token_infoDump(&tok);
+						return false;
+					}
+					c = escapedChar;
+				}
+				string_append(&decoded, c);
 			}
-			string.len = (content + i) - string.str;
-			tok.info.length = string.len + 2;
-			tok.value = any(string);
 			i++;
+			tok.info.length = (content + i) - start;
+			
+			StringView sv = {
+				.str = decoded,
+				.len = string_length(decoded),
+			};
+			dynlist_pushBack(&lexer->strings, &decoded);
+			tok.value = any(sv);
 		}
 
 		else {
@@ -200,6 +236,9 @@ void lexer_dump(const Lexer *lexer) {
 void lexer_destroy(Lexer *lexer) {
 	if (!lexer)
 		return ;
+	dynlist_forEach(lexer->strings, it)
+		string_destroy(*it.elem);
+	dynlist_destroy(lexer->strings);
 	dynlist_destroy(lexer->tokens);
 	allocator_free(lexer->allocator, lexer);
 }

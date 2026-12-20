@@ -6,6 +6,7 @@
 typedef struct {
 	Allocator *allocator;
 	Dynlist(Token) tokens;
+	Dynlist(String) strings;
 } Lexer;
 
 Lexer *lexer_create(Allocator *allocator);
