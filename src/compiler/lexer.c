@@ -210,6 +210,12 @@ bool lexer_tokenize(Lexer *lexer, const File *file, const char *filePath) {
 				token_infoDump(&tok);
 				return false;
 			}
+
+			if (tok.kind == TOKEN_COMMENT) {
+				i += info.lineSV.len - ((content + i) - info.lineSV.str);
+				continue ;
+			}
+
 			tok.info.length = end - start;
 			i += tok.info.length;
 		}

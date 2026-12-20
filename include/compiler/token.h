@@ -23,6 +23,7 @@
 	X(AS, "as")
 
 #define _TOKEN_SEPARATOR_LIST(X) \
+	X(COMMENT, "//") \
 	X(INC, "++") \
 	X(DEC, "--") \
 	X(AND, "&&") \
