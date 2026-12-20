@@ -576,6 +576,7 @@ static bool handleLetStructMembers(Parser *parser, const Lexer *lexer, Node *blo
 			ret = false;
 			goto end;
 		}
+		node->token = tok;
 
 		StringView accessing = tok->ident;
 
@@ -627,6 +628,7 @@ static bool handleLetStructMembers(Parser *parser, const Lexer *lexer, Node *blo
 		fromVar->var = storedExpr->let.name;
 
 		node->let.expr = node_create(parser->allocator, NODE_ACCESS);
+		node->let.expr->token = node->token;
 		node->let.expr->access = (NodeAccess){
 			.kind = NODEACCESS_STRUCT,
 			.from = fromVar,
@@ -646,30 +648,66 @@ end:
 }
 
 static bool handleLetTuple(Parser *parser, const Lexer *lexer, Node *block, const char *filePath) {
-	Dynlist(Node *) letNodes;
+	typedef struct {
+		Node *target;
+		u64 idx;
+		bool afterVariadic;
+	} TmpNode;
+	
+	Dynlist(TmpNode) letNodes;
 	dynlist_init(parser->allocator, &letNodes);
 
-	bool ret = true;
-	do {
-		Node *node = node_create(parser->allocator, NODE_LET);
+	u64 idx = 0;
+	u64 before = 0;
+	u64 after = 0;
+	bool seenVariadic = false;
 
+	bool ret = true;
+	do {		
 		const Token *tok = consume(parser, lexer);
 		switch (tok->kind) {
-			case (TOKEN_IDENT):
-				node->let.name = tok->ident;
-				break ;
+			case (TOKEN_VARIADIC):
+				if (seenVariadic) {
+					parserError(tok, filePath, "variadic is allowed only once in tuple");
+					ret = false;
+					goto end;
+				}
+				seenVariadic = true;
+				continue ;
 
 			case (TOKEN_WILDCARD):
-				node->let.name = parserTmpVar(parser);
+				idx++;
+				if (seenVariadic)
+					after++;
+				else
+					before++;
+				continue ;
+
+			case (TOKEN_IDENT):
 				break ;
 
 			default:
-				parserError(tok, filePath, "expected identifier or wildcard");
-				node_destroy(node);
+				parserError(tok, filePath, "expected identifier");
 				ret = false;
 				goto end;
 		}
+
+		TmpNode node = {
+			.target = node_create(parser->allocator, NODE_LET),
+			.idx = idx,
+			.afterVariadic = seenVariadic,
+		};
+		
+		node.target->token = tok;
+		node.target->let.name = tok->ident;
+
 		dynlist_pushBack(&letNodes, &node);
+		
+		if (seenVariadic)
+			after++;
+		else
+		 	before++;
+		idx++;
 	} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
 	if (!expect(parser, lexer, TOKEN_RPAREN, filePath)) {
 		ret = false;
@@ -677,6 +715,12 @@ static bool handleLetTuple(Parser *parser, const Lexer *lexer, Node *block, cons
 	}
 
 	if (peek(parser, lexer) == TOKEN_COLON) {
+		if (seenVariadic) {
+			parserError(consume(parser, lexer), filePath, "type precision on variadic tuple destructuration is unauthorized");
+			ret = false;
+			goto end;
+		}
+
 		skip(parser);
 
 		Node *type = handleType(parser, lexer, filePath);
@@ -692,7 +736,7 @@ static bool handleLetTuple(Parser *parser, const Lexer *lexer, Node *block, cons
 			goto end;
 		}
 
-		if (dynlist_size(letNodes) != dynlist_size(type->type.tuple.types)) {
+		if (idx != dynlist_size(type->type.tuple.types)) {
 			parserError(type->token, filePath, "tuple size doesn't match expected type");
 			node_destroy(type);
 			ret = false;
@@ -700,19 +744,19 @@ static bool handleLetTuple(Parser *parser, const Lexer *lexer, Node *block, cons
 		}
 
 		dynlist_forEach(letNodes, it)
-			(*it.elem)->let.type = type->type.tuple.types[it.idx];
+			it.elem->target->let.type = type->type.tuple.types[it.elem->idx];
 		dynlist_destroy(type->type.tuple.types);
 		type->type.tuple.types = nullptr;
 	}
 	else {
 		dynlist_forEach(letNodes, it)
-			(*it.elem)->let.type = nodeTypeAuto(parser);
+			it.elem->target->let.type = nodeTypeAuto(parser);
 	}
 
 	if (peek(parser, lexer) != TOKEN_ASSIGN)
 		goto end;
 
-	skip(parser);
+	const Token *tok = consume(parser, lexer);
 
 	Node *expr = handleExpression(parser, lexer, filePath);
 	if (!expr) {
@@ -721,32 +765,49 @@ static bool handleLetTuple(Parser *parser, const Lexer *lexer, Node *block, cons
 	}
 
 	Node *storedExpr = node_create(parser->allocator, NODE_LET);
+	storedExpr->token = tok;
 	storedExpr->let = (NodeLet){
 		.name = parserTmpVar(parser),
 		.type = nodeTypeAuto(parser),
 		.expr = expr,
+		.isPattern = true,
 	};
 
 	dynlist_pushBack(&block->block.nodes, &storedExpr);
+	
+	u64 totalSlots = before + after;
 	dynlist_forEach(letNodes, it) {
-		Node *node = *it.elem;
+		TmpNode *node = it.elem;
 		
 		Node *fromVar = node_create(parser->allocator, NODE_VAR);
 		fromVar->var = storedExpr->let.name;
-		
-		node->let.expr = node_create(parser->allocator, NODE_ACCESS);
-		node->let.expr->access = (NodeAccess){
+
+		node->target->let.expr = node_create(parser->allocator, NODE_ACCESS);
+		node->target->let.expr->token = node->target->token;
+		node->target->let.expr->access = (NodeAccess){
 			.kind = NODEACCESS_TUPLE,
 			.from = fromVar,
-			.tupleIndex = it.idx,
+			.tuple = {
+				.index = node->afterVariadic ? totalSlots - 1 - node->idx : node->idx,
+				.fromEnd = node->afterVariadic,
+			}, 
 		};
-		dynlist_pushBack(&block->block.nodes, &node);
+		dynlist_pushBack(&block->block.nodes, &node->target);
 	}
+
+	storedExpr->let.pattern = (typeof(storedExpr->let.pattern)){
+		.kind = NODELET_PATTERN_TUPLE,
+		.tuple = {
+			.isVariadic = seenVariadic,
+			.before = before,
+			.after = after,
+		}
+	};
 
 end:;
 	if (!ret) {
 		dynlist_forEach(letNodes, it)
-			node_destroy(*it.elem);
+			node_destroy(it.elem->target);
 	}
 	dynlist_destroy(letNodes);
 	return ret;
@@ -758,6 +819,7 @@ static bool handleLet(Parser *parser, const Lexer *lexer, Node *block, const cha
 		case (TOKEN_IDENT):
 			Node *varNode = node_create(parser->allocator, NODE_LET);
 
+			varNode->token = tok;
 			varNode->let.name = tok->ident;
 			if (peek(parser, lexer) == TOKEN_COLON) {
 				skip(parser);

@@ -538,11 +538,17 @@ static Type *resolveAccess(Resolver *resolver, Node *node, ResolverScope *scope,
 				return nullptr;
 			}
 
-			if (node->access.tupleIndex >= dynlist_size(fromType->desc.tuple.elemTypes)) {
+			u64 tupleSize = dynlist_size(fromType->desc.tuple.elemTypes);
+			if (node->access.tuple.fromEnd) {
+				node->access.tuple.index = tupleSize - 1 - node->access.tuple.index;
+				node->access.tuple.fromEnd = false;
+			}
+
+			if (node->access.tuple.index >= tupleSize) {
 				resolverError(node, filePath, "tuple index out of range");
 				return nullptr;
 			}
-			return fromType->desc.tuple.elemTypes[node->access.tupleIndex];
+			return fromType->desc.tuple.elemTypes[node->access.tuple.index];
 
 		default:
 			unreachable();
@@ -634,6 +640,55 @@ static Type *resolveExpression(Resolver *resolver, Node *node, ResolverScope *sc
 	return type;
 }
 
+static bool resolveLet(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
+	Type *letType = typeFromNode(resolver, node->let.type, filePath);
+	if (!letType)
+		return false;
+
+	if (node->let.expr) {
+		Type *letExprType = resolveExpression(resolver, node->let.expr, scope, letType, filePath);
+		if (!letExprType)
+			return false;
+
+		if (node->let.isPattern) {
+			switch (node->let.pattern.kind) {
+				case (NODELET_PATTERN_TUPLE):
+					if (letExprType->kind != TYPE_TUPLE) {
+						resolverError(node, filePath, "tuple destructuring on non-tuple value");
+						return false;
+					}
+
+					u64 tupleExprSize = dynlist_size(letExprType->desc.tuple.elemTypes);
+					u64 destructurationSize = node->let.pattern.tuple.before + node->let.pattern.tuple.after;
+
+					if (node->let.pattern.tuple.isVariadic ? tupleExprSize < destructurationSize : tupleExprSize != destructurationSize) {
+						resolverError(node, filePath, "tuple size mismatch");
+						return false;
+					}
+					break ;
+
+				default:
+					unreachable();
+			}
+		}
+
+		if (!type_isAuto(letType)) {
+			if (!addCastIfNeeded(resolver, &node->let.expr, letExprType, letType, filePath))
+				return false;
+		}
+		else
+			*letType = *letExprType;
+	}
+	else if (type_isAuto(letType)) {
+		resolverError(node, filePath, "canno't infer type for new variable");
+		return false;
+	}
+
+	scopeAdd(scope, node->let.name, letType);
+	node->solvedType = letType;
+	return true;
+}
+
 static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scope, Type *expectedReturnType, const char *filePath) {
 	switch (node->kind) {
 		case (NODE_FN):
@@ -696,29 +751,8 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 			break ;
 
 		case (NODE_LET):
-			Type *letType = typeFromNode(resolver, node->let.type, filePath);
-			if (!letType)
+			if (!resolveLet(resolver, node, scope, filePath))
 				return false;
-
-			if (node->let.expr) {
-				Type *letExprType = resolveExpression(resolver, node->let.expr, scope, letType, filePath);
-				if (!letExprType)
-					return false;
-
-				if (!type_isAuto(letType)) {
-					if (!addCastIfNeeded(resolver, &node->let.expr, letExprType, letType, filePath))
-						return false;
-				}
-				else
-					*letType = *letExprType;
-			}
-			else if (type_isAuto(letType)) {
-				resolverError(node, filePath, "canno't infer type for new variable");
-				return false;
-			}
-
-			scopeAdd(scope, node->let.name, letType);
-			node->solvedType = letType;
 			break ;
 
 		case (NODE_COND):

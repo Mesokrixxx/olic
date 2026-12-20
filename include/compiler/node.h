@@ -51,6 +51,16 @@ typedef struct {
 	StringView name;
 	Node *type;
 	Node *expr;
+	
+	bool isPattern;
+	struct {
+		enum {
+			NODELET_PATTERN_TUPLE,
+		} kind;
+		struct {
+			struct { bool isVariadic; u64 before, after; } tuple;
+		};
+	} pattern;
 } NodeLet;
 
 typedef struct {
@@ -110,7 +120,7 @@ typedef struct {
 	union {
 		Node *arrayIndex;
 		StringView structMember;
-		u64 tupleIndex;
+		struct { u64 index; bool fromEnd; } tuple;
 	};
 } NodeAccess;
 

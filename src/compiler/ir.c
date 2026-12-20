@@ -594,7 +594,7 @@ static LLVMValueRef accessTranslate(IRContext *ctx, const Node *node, IRScope *s
 		case (NODEACCESS_TUPLE):
 			LLVMValueRef tupleFrom = 
 				node_translate(ctx, node->access.from, scope, false);
-			return LLVMBuildExtractValue(ctx->builder, tupleFrom, node->access.tupleIndex, "tuple.elem");
+			return LLVMBuildExtractValue(ctx->builder, tupleFrom, node->access.tuple.index, "tuple.elem");
 
 		default:
 			unreachable();

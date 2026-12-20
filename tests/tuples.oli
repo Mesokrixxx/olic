@@ -7,16 +7,19 @@ fn tmp2() {
 }
 
 fn main() {
-    let (x, y): (
-        i32, 
-        f32
-    ) = (5, 2)
+    let (x, y): (i32, f32) = (5, 2)
     let (z, w) = (x, 50.0) 
 
     let (a, _, b) = tmp()
-    // let (first, ...) = tmp()
-    // let (..., last) = tmp()
+    let (first, ...) = tmp()
+    let (..., last) = tmp()
+
+    let (_, ..., _, _) = tmp()
 
     // (first, ..., last) = tmp2()
+
+    // let (headArray, ...tailArray) = [1, 2, 3, 4, 5, 6]
+    // let (headTuple, ...tailTuple) = tmp()
+
     return 0
 }

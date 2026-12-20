@@ -183,7 +183,9 @@ void node_dump(const Node *node) {
 					break ;
 
 				case (NODEACCESS_TUPLE):
-					print("[{}]", node->access.tupleIndex);
+					print("[{}{}]", 
+						node->access.tuple.fromEnd ? "tupleSize - 1 - " : "",
+						node->access.tuple.index);
 					break ;
 
 				default:
