@@ -8,11 +8,12 @@
 - allow includes in a certain way
 - stricter array -> raw 
 - add equivalent to void* as any[*] (maybe u8[*] is already a good equivalent)
-- handle all cases in tuples.oli and new stuff in struct.oli
+- handle all cases in tuples.oli
 - start looking for match () {} (produce a value != C switch)
 - enums & unions
 - object
 - function overloading
 - type aliasing
-- debug infos handling
+- debug infos handling (handling -debug flag properly)
 - references
+- ... implementations for struct

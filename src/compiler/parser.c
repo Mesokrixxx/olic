@@ -38,12 +38,28 @@ static void skipNewlines(Parser *parser, const Lexer *lexer) {
 		skip(parser);
 }
 
+static StringView parserTmpVar(Parser *parser) {
+	static u64 i;
+
+	String buf;
+	string_init(parser->allocator, &buf, nullptr, 32);
+	sprint(&buf, "${}", i++);
+	dynlist_pushBack(&parser->tmpVars, &buf);
+	return (StringView){ .str = buf, .len = string_length(buf) };
+}
+
 static bool isOpEndOfExpr(TokenKind op) {
 	return 
 		op == TOKEN_EOF || op == TOKEN_NEWLINE 
 		|| op == TOKEN_RPAREN || op == TOKEN_COMMA
 		|| op == TOKEN_RCBRACKET || op == TOKEN_LCBRACKET
 		|| op == TOKEN_RBRACKET;
+}
+
+static bool isTokenEndOfStatement(TokenKind kind) {
+	return 
+		kind == TOKEN_EOF || kind == TOKEN_NEWLINE
+		|| kind == TOKEN_RCBRACKET;
 }
 
 static Node *handleType(Parser *parser, const Lexer *lexer, const char *filePath);
@@ -481,37 +497,123 @@ static Node *handleType(Parser *parser, const Lexer *lexer, const char *filePath
 	return node;
 }
 
-static Node *handleLet(Parser *parser, const Lexer *lexer, const char *filePath) {
-	Node *node = node_create(parser->allocator, NODE_LET);
+static bool handleLetStructMembers(Parser *parser, const Lexer *lexer, Node *block, const char *filePath) {
+	Dynlist(Node *) letNodeTmp;
+	dynlist_init(parser->allocator, &letNodeTmp);
 
-	const Token *tok = expect(parser, lexer, TOKEN_IDENT, filePath);
-	if (!tok) {
-		node_destroy(node);
-		return nullptr;
-	}
-	node->let.name = tok->ident;
+	Dynlist(StringView) memberNames;
+	dynlist_init(parser->allocator, &memberNames);
 
-	if (peek(parser, lexer) == TOKEN_COLON) {
-		skip(parser);
-		node->let.type = handleType(parser, lexer, filePath);
-		if (!node->let.type) {
+	do {
+		Node *node = node_create(parser->allocator, NODE_LET);
+
+		skipNewlines(parser, lexer);
+		
+		const Token *tok = expect(parser, lexer, TOKEN_IDENT, filePath);
+		if (!tok) {
 			node_destroy(node);
-			return nullptr;
+			dynlist_destroy(memberNames);
+			return false;
 		}
-	}
-	else
+
+		StringView accessing = tok->ident;
+
+		if (peek(parser, lexer) == TOKEN_COLON) {
+			skip(parser);
+			tok = expect(parser, lexer, TOKEN_IDENT, filePath);
+			if (!tok) {
+				node_destroy(node);
+				dynlist_destroy(memberNames);
+				return false;
+			}
+			node->let.name = tok->ident;
+		}
+		else
+			node->let.name = accessing;
 		node->let.type = nodeTypeAuto(parser);
-
-	if (peek(parser, lexer) == TOKEN_ASSIGN) {
-		skip(parser);
-		node->let.expr = handleExpression(parser, lexer, filePath);
-		if (!node->let.expr) {
-			node_destroy(node);
-			return nullptr;
-		}
+		dynlist_pushBack(&letNodeTmp, &node);
+		dynlist_pushBack(&memberNames, &accessing);
+	} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
+	skipNewlines(parser, lexer);
+	if (!expect(parser, lexer, TOKEN_RCBRACKET, filePath)) {
+		dynlist_destroy(memberNames);
+		return false;
 	}
 
-	return node;
+	if (!expect(parser, lexer, TOKEN_ASSIGN, filePath)) {
+		dynlist_destroy(memberNames);
+		return false;
+	}
+
+	Node *expr = handleExpression(parser, lexer, filePath);
+	if (!expr) {
+		dynlist_destroy(memberNames);
+		return false;
+	}
+
+	Node *storedExpr = node_create(parser->allocator, NODE_LET);
+	storedExpr->let = (NodeLet){
+		.name = parserTmpVar(parser),
+		.type = nodeTypeAuto(parser),
+		.expr = expr,
+	};
+
+	dynlist_pushBack(&block->block.nodes, &storedExpr);
+	dynlist_forEach(letNodeTmp, it) {
+		Node *node = *it.elem;
+		
+		Node *fromVar = node_create(parser->allocator, NODE_VAR);
+		fromVar->var = storedExpr->let.name;
+
+		node->let.expr = node_create(parser->allocator, NODE_ACCESS);
+		node->let.expr->access = (NodeAccess){
+			.accessing = memberNames[it.idx],
+			.from = fromVar,
+		};
+		dynlist_pushBack(&block->block.nodes, &node);
+	}
+
+	dynlist_destroy(memberNames);
+	dynlist_destroy(letNodeTmp);
+	return true;
+}
+
+static bool handleLet(Parser *parser, const Lexer *lexer, Node *block, const char *filePath) {
+	const Token *tok = consume(parser, lexer);
+	switch (tok->kind) {
+		case (TOKEN_IDENT):
+			Node *varNode = node_create(parser->allocator, NODE_LET);
+
+			varNode->let.name = tok->ident;
+			if (peek(parser, lexer) == TOKEN_COLON) {
+				skip(parser);
+				varNode->let.type = handleType(parser, lexer, filePath);
+				if (!varNode->let.type) {
+					node_destroy(varNode);
+					return false;
+				}
+			}
+			else
+				varNode->let.type = nodeTypeAuto(parser);
+			
+			if (peek(parser, lexer) == TOKEN_ASSIGN) {
+				skip(parser);
+				varNode->let.expr = handleExpression(parser, lexer, filePath);
+				if (!varNode->let.expr) {
+					node_destroy(varNode);
+					return false;
+				}
+			}
+			dynlist_pushBack(&block->block.nodes, &varNode);
+			return true;
+
+		case (TOKEN_LCBRACKET):
+			return handleLetStructMembers(parser, lexer, block, filePath);
+
+		default:
+			parserError(tok, filePath, "unexpected token");
+			return false;
+	}
 }
 
 static Node *handleBlock(Parser *parser, const Lexer *lexer, const char *filePath);
@@ -595,7 +697,7 @@ static Node *handleLoop(Parser *parser, const Lexer *lexer, const char *filePath
 static Node *handleReturn(Parser *parser, const Lexer *lexer, const char *filePath) {
 	Node *node = node_create(parser->allocator, NODE_RETURN);
 
-	if (!isOpEndOfExpr(peek(parser, lexer))) {
+	if (!isTokenEndOfStatement(peek(parser, lexer))) {
 		node->ret.value = handleExpression(parser, lexer, filePath);
 		if (!node->ret.value) {
 			node_destroy(node);
@@ -629,8 +731,9 @@ static Node *handleBlock(Parser *parser, const Lexer *lexer, const char *filePat
 
 			case (TOKEN_LET):
 				tok = consume(parser, lexer);
-				innerNode = handleLet(parser, lexer, filePath);
-				break ;
+				if (!handleLet(parser, lexer, node, filePath))
+					break ;
+				continue ;
 
 			case (TOKEN_RETURN):
 				tok = consume(parser, lexer);
@@ -776,10 +879,14 @@ Parser *parser_create(Allocator *allocator) {
 	Dynlist(Node *) nodes;
 	dynlist_init(allocator, &nodes);
 
+	Dynlist(String) tmpVars;
+	dynlist_init(allocator, &tmpVars);
+
 	Parser *parser = allocator_alloc(allocator, sizeof(Parser));
 	*parser = (Parser){
 		.allocator = allocator,
 		.nodes = nodes,
+		.tmpVars = tmpVars,
 	};
 
 	return parser;
@@ -830,6 +937,9 @@ void parser_dump(const Parser *parser) {
 void parser_destroy(Parser *parser) {
 	if (!parser)
 		return ;
+	dynlist_forEach(parser->tmpVars, it)
+		string_destroy(*it.elem);
+	dynlist_destroy(parser->tmpVars);
 	dynlist_forEach(parser->nodes, it)
 		node_destroy(*it.elem);
 	dynlist_destroy(parser->nodes);

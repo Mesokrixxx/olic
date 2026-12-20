@@ -12,7 +12,10 @@ fn main() {
     } = { b, a.y }
 
     let { test1 } = tmp()
-    let { x, _ } = struct
+    let { 
+        x : testX, 
+        y 
+    } = struct
 
-    return x + test1
+    return testX + y + test1
 }

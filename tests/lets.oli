@@ -1,5 +1,7 @@
 
-fn tmp(a: i32): i32
+fn tmp(a: i32): i32 {
+	return 1
+}
 
 fn main(): i32 {
     let a: i8 = 0
