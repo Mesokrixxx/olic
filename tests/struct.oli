@@ -1,11 +1,18 @@
+fn tmp(): { test1, test2 } {
+    return { true, 1 }
+}
+
 fn main() {
     let a: { x, y } = { 5, 10 }
     let b = a.x
 
-    let x: {
+    let struct: {
         x: f64,
         y: f32
     } = { b, a.y }
 
-    return x.x
+    let { test1 } = tmp()
+    let { x, _ } = struct
+
+    return x + test1
 }

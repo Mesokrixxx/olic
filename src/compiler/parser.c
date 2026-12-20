@@ -341,7 +341,13 @@ static bool handleTypeDirectOrArray(Parser *parser, const Lexer *lexer, Node *ds
 	dst->token = tok;
 
 	while (peek(parser, lexer) == TOKEN_LBRACKET) {
+		bool isRaw = false;
+
 		skip(parser);
+		if (peek(parser, lexer) == TOKEN_STAR) {
+			skip(parser);
+			isRaw = true;
+		}
 		if (!expect(parser, lexer, TOKEN_RBRACKET, filePath))
 			return false;
 		
@@ -349,7 +355,7 @@ static bool handleTypeDirectOrArray(Parser *parser, const Lexer *lexer, Node *ds
 			node_create(parser->allocator, NODE_TYPE);
 		*node = *dst;
 		dst->type = (NodeType){
-			.kind = NODETYPE_ARRAY,
+			.kind = isRaw ? NODETYPE_ARRAY_RAW : NODETYPE_ARRAY,
 			.array = {
 				.elemType = node,
 			}
@@ -472,32 +478,6 @@ static Node *handleType(Parser *parser, const Lexer *lexer, const char *filePath
 
 	if (tok)
 		node->token = tok;
-	return node;
-}
-
-static Node *handleArg(Parser *parser, const Lexer *lexer, const char *filePath) {
-	Node *node = node_create(parser->allocator, NODE_ARG);
-
-	const Token *tok = expect(parser, lexer, TOKEN_IDENT, filePath);
-	if (!tok) {
-		node_destroy(node);
-		return nullptr;
-	}
-
-	node->arg.name = tok->ident;
-
-	if (!expect(parser, lexer, TOKEN_COLON, filePath)) {
-		node_destroy(node);
-		return nullptr;
-	}
-
-	node->arg.type = handleType(parser, lexer, filePath);
-	if (!node->arg.type) {
-		node_destroy(node);
-		return nullptr;
-	}
-
-	node->token = tok;
 	return node;
 }
 
@@ -693,8 +673,39 @@ static Node *handleBlock(Parser *parser, const Lexer *lexer, const char *filePat
 	}
 }
 
+static Node *handleFnArg(Parser *parser, const Lexer *lexer, const char *filePath) {
+	Node *node = node_create(parser->allocator, NODE_ARG);
+
+	const Token *tok = expect(parser, lexer, TOKEN_IDENT, filePath);
+	if (!tok) {
+		node_destroy(node);
+		return nullptr;
+	}
+
+	node->arg.name = tok->ident;
+
+	if (!expect(parser, lexer, TOKEN_COLON, filePath)) {
+		node_destroy(node);
+		return nullptr;
+	}
+
+	node->arg.type = handleType(parser, lexer, filePath);
+	if (!node->arg.type) {
+		node_destroy(node);
+		return nullptr;
+	}
+
+	node->token = tok;
+	return node;
+}
+
 static Node *handleFn(Parser *parser, const Lexer *lexer, const char *filePath) {
 	Node *node = node_create(parser->allocator, NODE_FN);
+
+	if (peek(parser, lexer) == TOKEN_EXTERN) {
+		skip(parser);
+		node->fn.isExtern = true;
+	}
 
 	const Token *tok = expect(parser, lexer, TOKEN_IDENT, filePath);
 	if (!tok) {
@@ -711,7 +722,7 @@ static Node *handleFn(Parser *parser, const Lexer *lexer, const char *filePath) 
 
 	if (peek(parser, lexer) != TOKEN_RPAREN) {
 		do {
-			Node *arg = handleArg(parser, lexer, filePath);
+			Node *arg = handleFnArg(parser, lexer, filePath);
 			if (!arg) {
 				node_destroy(node);
 				return nullptr;
@@ -734,10 +745,22 @@ static Node *handleFn(Parser *parser, const Lexer *lexer, const char *filePath) 
 			return nullptr;
 		}
 	}
-	else
+	else {
+		if (node->fn.isExtern) {
+			parserError(tok, filePath, "extern function return type must be defined");
+			node_destroy(node);
+			return nullptr;
+		}	
 		node->fn.returnType = nodeTypeAuto(parser);
+	}
 
 	if (peek(parser, lexer) == TOKEN_LCBRACKET) {
+		if (node->fn.isExtern) {
+			parserError(tok, filePath, "extern function can only be declared");
+			node_destroy(node);
+			return nullptr;
+		}
+		
 		skip(parser);
 		node->fn.block = handleBlock(parser, lexer, filePath);
 		if (!node->fn.block) {

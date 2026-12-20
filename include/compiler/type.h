@@ -23,6 +23,7 @@ typedef enum {
 	TYPE_PRIMITIVE,
 	TYPE_FUNCTION,
 	TYPE_ARRAY,
+	TYPE_ARRAY_RAW,
 	TYPE_STRUCT,
 } TypeKind;
 
@@ -50,6 +51,7 @@ Type *type_create(Allocator *allocator, TypeKind kind);
 Type *type_primitive(Allocator *allocator, AnyKind primitive);
 Type *type_function(Allocator *allocator, Type *retType);
 Type *type_array(Allocator *allocator, Type *elemType);
+Type *type_arrayRaw(Allocator *allocator, Type *elemType);
 bool type_structAddMember(Type *dest, Type *member, StringView name);
 Type *type_structGetMember(const Type *t, StringView name);
 bool type_eq(const Type *t1, const Type *t2);

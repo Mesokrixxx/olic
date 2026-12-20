@@ -1,0 +1,8 @@
+fn extern write(fd: i32, buf: u8[*], n: u64): i64
+
+fn main() {
+    let str = "Hello, World\n"
+
+    write(1, str, str.size())
+    return 0
+}

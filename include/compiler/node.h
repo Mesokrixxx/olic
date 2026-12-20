@@ -17,6 +17,7 @@ typedef enum : u8 {
 	NODE_CONTINUE,
 	NODE_RETURN,
 	NODE_CALL,
+	NODE_BUILTIN,
 	NODE_BINARY,
 	NODE_LUNARY,
 	NODE_RUNARY,
@@ -35,6 +36,7 @@ typedef struct {
 	Dynlist(Node *) args;
 	Node *returnType;
 	Node *block;
+	bool isExtern;
 } NodeFn;
 
 typedef struct {
@@ -73,6 +75,17 @@ typedef struct {
 } NodeCall;
 
 typedef struct {
+	enum {
+		BUILTIN_ARRAY_SIZE,
+		BUILTIN_SLICE,
+	} kind;
+	union {
+		Node *array;
+		struct { Node *ptr; Node *len; } slice;
+	};
+} NodeBuiltin;
+
+typedef struct {
 	TokenKind op;
 	Node *left;
 	Node *right;
@@ -104,6 +117,7 @@ typedef struct {
 		NODETYPE_DIRECT,
 		NODETYPE_FN,
 		NODETYPE_ARRAY,
+		NODETYPE_ARRAY_RAW,
 		NODETYPE_STRUCT
 	} kind;
 	union {
@@ -144,6 +158,7 @@ typedef struct node {
 		NodeLoop loop;
 		NodeReturn ret;
 		NodeCall call;
+		NodeBuiltin callBuiltin;
 		NodeBinary binary;
 		NodeUnary unary;
 		NodeAccessArray accessArray;

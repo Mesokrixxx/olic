@@ -107,6 +107,14 @@ static Type *typeFromNode(Resolver *resolver, Node *node, const char *filePath) 
 			type = type_array(allocator(resolver->arena), elemType);
 			break ;
 
+		case (NODETYPE_ARRAY_RAW):
+			Type *elemTypeRaw = typeFromNode(resolver, nodetype.array.elemType, filePath);
+			if (!elemTypeRaw)
+				return nullptr;
+
+			type = type_arrayRaw(allocator(resolver->arena), elemTypeRaw);
+			break ;
+
 		case (NODETYPE_STRUCT):
 			type = type_create(allocator(resolver->arena), TYPE_STRUCT);
 			dynlist_forEach(node->type.strct.members, it) {
@@ -370,9 +378,90 @@ static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, 
 	}
 }
 
+static Type *resolveCallMethod(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
+	Node *caller = node->call.caller;
+	u64 argCount = dynlist_size(node->call.args);
+	
+	Node *from = caller->access.from;
+	Type *fromType = resolveExpression(resolver, from, scope, nullptr, filePath);
+	if (!fromType)
+		return nullptr;
+
+	StringView accessing = caller->access.accessing;
+
+	if (fromType->kind == TYPE_ARRAY && stringview_eq(accessing, STRINGVIEW("size")) && !argCount) {
+		node->kind = NODE_BUILTIN;
+		node->callBuiltin = (NodeBuiltin){
+			.kind = BUILTIN_ARRAY_SIZE,
+			.array = from
+		};
+		return resolver->primitiveTypes[ANY_U64];
+	}
+
+	resolverError(node, filePath, "no associated method to type");
+	return nullptr;
+}
+
+static Type *resolveCallBuiltin(Resolver *resolver, Node *node, ResolverScope *scope, Type *expectedType, const char *filePath) {
+	StringView builtinName = node->call.caller->var;
+	
+	Dynlist(Node *) args = node->call.args;
+	u64 argCount = dynlist_size(args);
+
+	if (stringview_eq(builtinName, STRINGVIEW("slice")) && argCount == 2) {
+		Type *elemType = nullptr;
+		if (expectedType) {
+			if (expectedType->kind != TYPE_ARRAY) {
+				resolverError(node, filePath, "slice must output an array");
+				return nullptr;
+			}
+			elemType = expectedType->desc.array.elemType;
+		}
+
+		Type *arg0Type = resolveExpression(resolver, args[0], scope, nullptr, filePath);
+		if (!arg0Type)
+			return nullptr;
+		if (arg0Type->kind != TYPE_ARRAY_RAW) {
+			resolverError(node, filePath, "slice must take raw array as first argument");
+			return nullptr;
+		}
+
+		Type *arg1Type = resolveExpression(resolver, args[1], scope, resolver->primitiveTypes[ANY_U64], filePath);
+		if (!arg1Type)
+			return nullptr;
+		if (!addCastIfNeeded(resolver, &args[1], arg1Type, resolver->primitiveTypes[ANY_U64], filePath))
+			return nullptr;
+
+		node->kind = NODE_BUILTIN;
+		node->callBuiltin = (NodeBuiltin){
+			.kind = BUILTIN_SLICE,
+			.slice = {
+				.ptr = args[0],
+				.len = args[1]
+			}
+		};
+		return type_array(allocator(resolver->arena), elemType);
+	}
+	return nullptr;
+}
+
 static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverScope *scope, Type *expectedType, const char *filePath) {
 	switch (node->kind) {
 		case (NODE_CALL):
+			switch (node->call.caller->kind) {
+				case (NODE_ACCESS):
+					return resolveCallMethod(resolver, node, scope, filePath);
+
+				case (NODE_VAR):
+					Type *builtinFnType = resolveCallBuiltin(resolver, node, scope, expectedType, filePath);
+					if (!builtinFnType)
+						break;
+					return builtinFnType;
+
+				default:
+					break ;
+			}
+
 			Type *callerType = resolveExpression(resolver, node->call.caller, scope, nullptr, filePath);
 			if (!callerType)
 				return nullptr;
@@ -427,17 +516,21 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 			Type *fromType = resolveExpression(resolver, node->access.from, scope, nullptr, filePath);
 			if (!fromType)
 				return nullptr;
-			if (fromType->kind != TYPE_STRUCT) {
-				resolverError(node, filePath, "accessing non accessable value");
-				return nullptr;
-			}
 
-			Type *memberType = type_structGetMember(fromType, node->access.accessing);
-			if (!memberType) {
-				resolverError(node, filePath, "no such member in struct");
-				return nullptr;
+			switch (fromType->kind) {
+				case (TYPE_STRUCT):
+					Type *memberType = type_structGetMember(fromType, node->access.accessing);
+					if (!memberType) {
+						resolverError(node, filePath, "no such member in struct");
+						return nullptr;
+					}
+					return memberType;
+
+				default:
+					resolverError(node, filePath, "accessing non accessable value");
+					return nullptr;
 			}
-			return memberType;
+			
 
 		case (NODE_CAST):
 			Type *castType = typeFromNode(resolver, node->cast.type, filePath);

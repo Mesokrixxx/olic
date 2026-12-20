@@ -5,3 +5,14 @@
 - token_infoDump doesn't handle tabs
 - use ld instead of clang to link 
 - allow auto return type of forward declared function and infer based on body
+- allow includes in a certain way
+- stricter array -> raw 
+- add equivalent to void* as any[*] (maybe u8[*] is already a good equivalent)
+- handle all cases in tuples.oli and new stuff in struct.oli
+- start looking for match () {} (produce a value != C switch)
+- enums & unions
+- object
+- function overloading
+- type aliasing
+- debug infos handling
+- references

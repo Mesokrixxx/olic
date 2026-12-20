@@ -53,6 +53,13 @@ Type *type_array(Allocator *allocator, Type *elemKind) {
 	return type;
 }
 
+Type *type_arrayRaw(Allocator *allocator, Type *elemKind) {
+	Type *type =
+		type_create(allocator, TYPE_ARRAY_RAW);
+	type->desc.array.elemType = elemKind;
+	return type;
+}
+
 bool type_structAddMember(Type *dest, Type *member, StringView name) {
 	if (type_structGetMember(dest, name))
 		return false;
@@ -140,6 +147,9 @@ bool type_castable(const Type *t1, const Type *t2) {
 	if (t1->kind == TYPE_PRIMITIVE && t2->kind == TYPE_PRIMITIVE)
 		return primitiveIsNumber(t1) && primitiveIsNumber(t2);
 
+	if (t1->kind == TYPE_ARRAY && t2->kind == TYPE_ARRAY_RAW)
+		return true;
+
 	return type_eq(t1, t2);
 }
 
@@ -206,8 +216,9 @@ void type_dump(const Type *t) {
 			break ;
 
 		case (TYPE_ARRAY):
+		case (TYPE_ARRAY_RAW):
 			type_dump(t->desc.array.elemType);
-			print("[]");
+			print("[{}]", t->kind == TYPE_ARRAY_RAW ? "*" : "");
 			break ;
 
 		case (TYPE_STRUCT):
@@ -243,6 +254,7 @@ void type_destroy(Type *type) {
 			break ;
 
 		case (TYPE_ARRAY):
+		case (TYPE_ARRAY_RAW):
 			type_destroy(type->desc.array.elemType);
 			break ;
 

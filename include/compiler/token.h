@@ -14,6 +14,7 @@
 	X(CONTINUE, "continue") \
 	X(LET, "let") \
 	X(FN, "fn") \
+	X(EXTERN, "extern") \
 	X(IF, "if") \
 	X(ELSE, "else") \
 	X(RETURN, "return") \

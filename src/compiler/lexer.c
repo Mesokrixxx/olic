@@ -113,13 +113,14 @@ bool lexer_tokenize(Lexer *lexer, const File *file, const char *filePath) {
 				i++;
 				switch (content[i++]) {
 					case ('\\'): value = '\\'; break ;
-					case ('\a'): value = '\a'; break ;
-					case ('\b'): value = '\b'; break ;
-					case ('\t'): value = '\t'; break ;
-					case ('\n'): value = '\n'; break ;
-					case ('\v'): value = '\v'; break ;
-					case ('\f'): value = '\f'; break ;
-					case ('\r'): value = '\r'; break ;
+					case ('a'): value = '\a'; break ;
+					case ('b'): value = '\b'; break ;
+					case ('t'): value = '\t'; break ;
+					case ('n'): value = '\n'; break ;
+					case ('v'): value = '\v'; break ;
+					case ('f'): value = '\f'; break ;
+					case ('r'): value = '\r'; break ;
+					case ('0'): value = '\0'; break ;
 					case ('\''): value = '\''; break ;
 					default:
 						error("[{}] invalid escape character constant", filePath);

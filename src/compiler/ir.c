@@ -84,15 +84,15 @@ static LLVMTypeRef typeGetRef(IRContext *ctx, Type *type) {
 
 		case (TYPE_FUNCTION):
 			LLVMTypeRef retType = typeGetStorageRef(ctx, type->desc.fn.retType);
+			Dynlist(Type *) args = type->desc.fn.argTypes;
 
-			dynlist_clear(ctx->fnArgsTypesBuf);
-			dynlist_reserve(&ctx->fnArgsTypesBuf, dynlist_size(type->desc.fn.argTypes));
-			dynlist_forEach(type->desc.fn.argTypes, it) {
-				LLVMTypeRef argType = typeGetStorageRef(ctx, *it.elem);
-
-				dynlist_pushBack(&ctx->fnArgsTypesBuf, &argType);
-			}
-			return LLVMFunctionType(retType, ctx->fnArgsTypesBuf, dynlist_size(ctx->fnArgsTypesBuf), false);
+			u64 argCount = dynlist_size(args);
+			LLVMTypeRef *argTypes = argCount ? 
+				arena_alloc(ctx->arena, sizeof(LLVMTypeRef) * argCount) : nullptr;
+			
+			for (u64 i = 0; i < argCount; i++)
+				argTypes[i] = typeGetStorageRef(ctx, args[i]);
+			return LLVMFunctionType(retType, argTypes, argCount, false);
 
 		case (TYPE_VOID):
 			return LLVMVoidTypeInContext(ctx->context);
@@ -104,18 +104,19 @@ static LLVMTypeRef typeGetRef(IRContext *ctx, Type *type) {
 			};
 			return LLVMStructTypeInContext(ctx->context, fatPointerElems, 2, false);
 
+		case (TYPE_ARRAY_RAW):
+			return LLVMPointerTypeInContext(ctx->context, 0);
+
 		case (TYPE_STRUCT):
 			Dynlist(TypeDescStruct) members = type->desc.strct.members;
 			u64 memberCount = dynlist_size(members);
 
-			dynlist_clear(ctx->structTypesBuf);
-			dynlist_reserve(&ctx->structTypesBuf, memberCount);
-			dynlist_forEach(members, it) {
-				LLVMTypeRef memberType = typeGetStorageRef(ctx, it.elem->type);
-
-				dynlist_pushBack(&ctx->structTypesBuf, &memberType);
-			}
-			return LLVMStructTypeInContext(ctx->context, ctx->structTypesBuf, memberCount, false);  
+			LLVMTypeRef *memberTypes = memberCount ? 
+				arena_alloc(ctx->arena, sizeof(LLVMTypeRef) * memberCount)
+				: nullptr;
+			for (u64 i = 0; i < memberCount; i++)
+				memberTypes[i] = typeGetStorageRef(ctx, members[i].type);
+			return LLVMStructTypeInContext(ctx->context, memberTypes, memberCount, false);  
 
 		default:
 			unreachable();
@@ -362,13 +363,11 @@ static LLVMValueRef runaryTranslate(IRContext *ctx, const Node *node, IRScope *s
 	}
 }
 
-static LLVMValueRef fatPointerBuild(IRContext *ctx, Type *arrayType, LLVMValueRef data, u64 len) {
+static LLVMValueRef fatPointerBuild(IRContext *ctx, Type *arrayType, LLVMValueRef data, LLVMValueRef len) {
 	LLVMTypeRef fpType = typeGetRef(ctx, arrayType);
 	LLVMValueRef fp = 
 		LLVMBuildInsertValue(ctx->builder, LLVMGetUndef(fpType), data, 0, "fp");
-	return LLVMBuildInsertValue(
-		ctx->builder, fp,
-		LLVMConstInt(typeGetPrimitiveRef(ctx, ANY_U64), len, false), 1, "fp");
+	return LLVMBuildInsertValue(ctx->builder, fp, len, 1, "fp");
 }
 
 static LLVMValueRef valueDirectTranslate(IRContext *ctx, const Node *node) {
@@ -415,7 +414,8 @@ static LLVMValueRef valueDirectTranslate(IRContext *ctx, const Node *node) {
 					(LLVMValueRef[]){ zero, zero }, 2, 
 					"str.data");
 
-			return fatPointerBuild(ctx, node->solvedType, dataPtr, sv.len);
+			return fatPointerBuild(ctx, node->solvedType, dataPtr, 
+				LLVMConstInt(typeGetPrimitiveRef(ctx, ANY_U64), sv.len, false));
 		
 		default:
 			unreachable();
@@ -441,7 +441,8 @@ static LLVMValueRef valueArrayTranslate(IRContext *ctx, const Node *node, IRScop
 
 		LLVMBuildStore(ctx->builder, elem, ptr);
 	}
-	return fatPointerBuild(ctx, arrType, alloca, valuesCount);
+	return fatPointerBuild(ctx, arrType, alloca, 
+		LLVMConstInt(typeGetPrimitiveRef(ctx, ANY_U64), valuesCount, false));
 }
 
 static LLVMValueRef valueTranslate(IRContext *ctx, const Node *node, IRScope *scope) {
@@ -465,6 +466,70 @@ static LLVMValueRef valueTranslate(IRContext *ctx, const Node *node, IRScope *sc
 
 		default: unreachable();
 	}
+}
+
+static LLVMValueRef builtinTranslate(IRContext *ctx, const Node *node, IRScope *scope) {
+	switch (node->callBuiltin.kind) {
+		case (BUILTIN_ARRAY_SIZE):
+			LLVMValueRef array = 
+				node_translate(ctx, node->callBuiltin.array, scope, false);
+			return LLVMBuildExtractValue(ctx->builder, array, 1, "len");
+
+		case (BUILTIN_SLICE):
+			LLVMValueRef ptr = node_translate(ctx, node->callBuiltin.slice.ptr, scope, false);
+			LLVMValueRef len = node_translate(ctx, node->callBuiltin.slice.len, scope, false);
+			return fatPointerBuild(ctx, node->solvedType, ptr, len);
+
+		default:
+			unreachable();
+	}
+}
+
+static LLVMValueRef castTranslate(IRContext *ctx, const Node *node, IRScope *scope) {
+	LLVMValueRef castExpr = node_translate(ctx, node->cast.expr, scope, false);
+		
+	Type *srcCast = node->cast.expr->solvedType;
+	Type *dstCast = node->solvedType;
+
+	if (type_eq(srcCast, dstCast))
+		return castExpr;
+
+	LLVMTypeRef srcRef = typeGetRef(ctx, srcCast);
+	LLVMTypeRef dstRef = typeGetRef(ctx, dstCast);
+
+
+	if (srcRef == dstRef)
+		return castExpr;
+
+	if (LLVMGetTypeKind(dstRef) == LLVMIntegerTypeKind &&
+		LLVMGetIntTypeWidth(dstRef) == 1 &&
+		LLVMGetTypeKind(srcRef) == LLVMIntegerTypeKind &&
+		LLVMGetIntTypeWidth(srcRef) > 1) {
+		return LLVMBuildICmp(ctx->builder, LLVMIntNE, castExpr,
+							LLVMConstNull(srcRef), "tobool");
+	}
+
+	if (srcCast->kind == TYPE_ARRAY && dstCast->kind == TYPE_ARRAY_RAW)
+		return LLVMBuildExtractValue(ctx->builder, castExpr, 0, "raw");
+
+	bool srcIsF = typeIsFloat(srcRef);
+	bool dstIsF = typeIsFloat(dstRef);
+
+	if (!srcIsF && !dstIsF)
+		return LLVMBuildIntCast2(ctx->builder, castExpr, dstRef, type_isSigned(srcCast), "integer-cast");
+
+	if (srcIsF && dstIsF)
+		return LLVMBuildFPCast(ctx->builder, castExpr, dstRef, "decimal-cast");
+
+	if (!srcIsF) {
+		return type_isSigned(srcCast)
+			? LLVMBuildSIToFP(ctx->builder, castExpr, dstRef, "sint-decimal-cast")
+			: LLVMBuildUIToFP(ctx->builder, castExpr, dstRef, "uint-decimal-cast");
+	}
+
+	return type_isSigned(dstCast)
+		? LLVMBuildFPToSI(ctx->builder, castExpr, dstRef, "decimal-sint-cast")
+		: LLVMBuildFPToUI(ctx->builder, castExpr, dstRef, "decimal-uint-cast");
 }
 
 static u64 structGetMemberIdx(const Type *t, StringView name) {
@@ -572,19 +637,21 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 			LLVMValueRef callFn = node_translate(ctx, node->call.caller, scope, false);
 			LLVMTypeRef callFnType = typeGetRef(ctx, node->call.caller->solvedType);
 			
-			dynlist_clear(ctx->fnArgsValsBuf);
-			dynlist_reserve(&ctx->fnArgsValsBuf, dynlist_size(node->call.args));
-			dynlist_forEach(node->call.args, it) {
-				LLVMValueRef arg = node_translate(ctx, *it.elem, scope, false);
-
-				dynlist_pushBack(&ctx->fnArgsValsBuf, &arg);
-			}
+			u64 callArgCount = dynlist_size(node->call.args); 
+			LLVMValueRef *args = callArgCount ? 
+				arena_alloc(ctx->arena, sizeof(LLVMValueRef) * callArgCount)
+				: nullptr;
+			
+			for (u64 i = 0; i < callArgCount; i++)
+				args[i] = node_translate(ctx, node->call.args[i], scope, false);
 
 			return 
 				LLVMBuildCall2(ctx->builder, 
-					callFnType, callFn, 
-					ctx->fnArgsValsBuf, dynlist_size(ctx->fnArgsValsBuf), 
+					callFnType, callFn, args, callArgCount, 
 					node->solvedType->kind == TYPE_VOID ? "" : "call-tmp");
+
+		case (NODE_BUILTIN):
+			return builtinTranslate(ctx, node, scope);
 
 		case (NODE_BINARY):
 			return binaryTranslate(ctx, node, scope);
@@ -623,47 +690,7 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 			return LLVMBuildExtractValue(ctx->builder, base, idx, "field");
 
 		case (NODE_CAST):
-			LLVMValueRef castExpr = node_translate(ctx, node->cast.expr, scope, false);
-		
-			Type *srcCast = node->cast.expr->solvedType;
-			Type *dstCast = node->solvedType;
-
-			if (type_eq(srcCast, dstCast))
-				return castExpr;
-
-			LLVMTypeRef srcRef = typeGetRef(ctx, srcCast);
-			LLVMTypeRef dstRef = typeGetRef(ctx, dstCast);
-
-
-			if (srcRef == dstRef)
-				return castExpr;
-
-			if (LLVMGetTypeKind(dstRef) == LLVMIntegerTypeKind &&
-				LLVMGetIntTypeWidth(dstRef) == 1 &&
-				LLVMGetTypeKind(srcRef) == LLVMIntegerTypeKind &&
-				LLVMGetIntTypeWidth(srcRef) > 1) {
-				return LLVMBuildICmp(ctx->builder, LLVMIntNE, castExpr,
-									LLVMConstNull(srcRef), "tobool");
-			}
-
-			bool srcIsF = typeIsFloat(srcRef);
-			bool dstIsF = typeIsFloat(dstRef);
-
-			if (!srcIsF && !dstIsF)
-				return LLVMBuildIntCast2(ctx->builder, castExpr, dstRef, type_isSigned(srcCast), "integer-cast");
-
-			if (srcIsF && dstIsF)
-				return LLVMBuildFPCast(ctx->builder, castExpr, dstRef, "decimal-cast");
-
-			if (!srcIsF) {
-				return type_isSigned(srcCast)
-					? LLVMBuildSIToFP(ctx->builder, castExpr, dstRef, "sint-decimal-cast")
-					: LLVMBuildUIToFP(ctx->builder, castExpr, dstRef, "uint-decimal-cast");
-			}
-
-			return type_isSigned(dstCast)
-				? LLVMBuildFPToSI(ctx->builder, castExpr, dstRef, "decimal-sint-cast")
-				: LLVMBuildFPToUI(ctx->builder, castExpr, dstRef, "decimal-uint-cast");
+			return castTranslate(ctx, node, scope);
 
 		case (NODE_VAR):
 			IRValue *var = irscope_get(scope, node->var);
@@ -682,8 +709,6 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 
 static void translationBegin(IRContext *ctx) {
 	dynlist_clear(ctx->loops);
-	dynlist_clear(ctx->fnArgsTypesBuf);
-	dynlist_clear(ctx->fnArgsValsBuf);
 	arena_clear(ctx->arena);
 
 	if (ctx->module)
@@ -697,24 +722,12 @@ IRContext *ircontext_create(Allocator *allocator) {
 	Dynlist(LoopCtx) loops;
 	dynlist_init(allocator, &loops);
 
-	Dynlist(LLVMTypeRef) structTypesBuf;
-	dynlist_init(allocator, &structTypesBuf);
-
-	Dynlist(LLVMTypeRef) fnArgsTypesBuf;
-	dynlist_init(allocator, &fnArgsTypesBuf);
-
-	Dynlist(LLVMValueRef) fnArgsValsBuf;
-	dynlist_init(allocator, &fnArgsValsBuf);
-
 	Arena *arena = arena_create(allocator, 1024);
 
 	IRContext *ctx = allocator_alloc(allocator, sizeof(IRContext));
 	*ctx = (IRContext){
 		.allocator = allocator,
 		.loops = loops,
-		.structTypesBuf = structTypesBuf,
-		.fnArgsTypesBuf = fnArgsTypesBuf,
-		.fnArgsValsBuf = fnArgsValsBuf,
 		.arena = arena
 	};
 
@@ -800,9 +813,6 @@ void ircontext_destroy(IRContext *ctx) {
 	if (!ctx)
 		return ;
 	arena_destroy(ctx->arena);
-	dynlist_destroy(ctx->fnArgsValsBuf);
-	dynlist_destroy(ctx->fnArgsTypesBuf);
-	dynlist_destroy(ctx->structTypesBuf);
 	dynlist_destroy(ctx->loops);
 	LLVMDisposeBuilder(ctx->allocaBuilder);
 	LLVMDisposeBuilder(ctx->builder);

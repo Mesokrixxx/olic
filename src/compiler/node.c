@@ -33,7 +33,10 @@ void node_dump(const Node *node) {
 
 	switch (node->kind) {
 		case (NODE_FN):
-			print("fn {}(", node->fn.name);
+			print("fn ");
+			if (node->fn.isExtern)
+				print("extern ");
+			print("{}(", node->fn.name);
 			dynlist_forEach(node->fn.args, it) {
 				const Node *current = *it.elem;
 
@@ -128,6 +131,26 @@ void node_dump(const Node *node) {
 			print(")");
 			break ;
 
+		case (NODE_BUILTIN):
+			switch (node->callBuiltin.kind) {
+				case (BUILTIN_ARRAY_SIZE):
+					node_dump(node->callBuiltin.array);
+					print(".size()");
+					break ;
+
+				case (BUILTIN_SLICE):
+					print("slice(");
+					node_dump(node->callBuiltin.slice.ptr);
+					print(", ");
+					node_dump(node->callBuiltin.slice.len);
+					print(")");
+					break ;
+
+				default:
+					unreachable();
+			}
+			break ;
+
 		case (NODE_BINARY):
 			print("(");
 			node_dump(node->binary.left);
@@ -186,8 +209,9 @@ void node_dump(const Node *node) {
 					break ;
 				
 				case (NODETYPE_ARRAY):
+				case (NODETYPE_ARRAY_RAW):
 					node_dump(node->type.array.elemType);
-					print("[]");
+					print("[{}]", node->type.kind == NODETYPE_ARRAY_RAW ? "*" : "");
 					break ;
 
 				case (NODETYPE_STRUCT):
@@ -229,7 +253,10 @@ void node_dump(const Node *node) {
 
 			switch (nodevalue.kind) {
 				case (NODEVALUE_DIRECT):
-					print("{}", nodevalue.direct);
+					if (nodevalue.direct.kind == ANY_CHAR)
+						print("{}", (u8)nodevalue.direct.c);
+					else
+						print("{}", nodevalue.direct);
 					break ;
 
 				case (NODEVALUE_ARRAY):
@@ -311,6 +338,22 @@ void node_destroyInner(Node *node) {
 			dynlist_forEach(node->call.args, it)
 				node_destroy(*it.elem);
 			dynlist_destroy(node->call.args);
+			break ;
+
+		case (NODE_BUILTIN):
+			switch (node->callBuiltin.kind) {
+				case (BUILTIN_ARRAY_SIZE):
+					node_destroy(node->callBuiltin.array);
+					break ;
+
+				case (BUILTIN_SLICE):
+					node_destroy(node->callBuiltin.slice.ptr);
+					node_destroy(node->callBuiltin.slice.len);
+					break ;
+
+				default:
+					unreachable();
+			}
 			break ;
 
 		case (NODE_BINARY):

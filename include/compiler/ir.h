@@ -27,9 +27,6 @@ typedef struct {
 	LLVMBuilderRef builder;
 	LLVMBuilderRef allocaBuilder;
 	Dynlist(LoopCtx) loops;
-	Dynlist(LLVMTypeRef) structTypesBuf;
-	Dynlist(LLVMTypeRef) fnArgsTypesBuf;
-	Dynlist(LLVMValueRef) fnArgsValsBuf;
 	Arena *arena;
 } IRContext;
 
