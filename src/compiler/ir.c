@@ -116,7 +116,18 @@ static LLVMTypeRef typeGetRef(IRContext *ctx, Type *type) {
 				: nullptr;
 			for (u64 i = 0; i < memberCount; i++)
 				memberTypes[i] = typeGetStorageRef(ctx, members[i].type);
-			return LLVMStructTypeInContext(ctx->context, memberTypes, memberCount, false);  
+			return LLVMStructTypeInContext(ctx->context, memberTypes, memberCount, false); 
+
+		case (TYPE_TUPLE):
+			Dynlist(Type *) types = type->desc.tuple.elemTypes;
+			u64 typeCount = dynlist_size(types);
+
+			LLVMTypeRef *typeTRefs = typeCount ?
+				arena_alloc(ctx->arena, sizeof(LLVMTypeRef) * typeCount)
+				: nullptr;
+			for (u64 i = 0; i < typeCount; i++)
+				typeTRefs[i] = typeGetStorageRef(ctx, types[i]);
+			return LLVMStructTypeInContext(ctx->context, typeTRefs, typeCount, false);
 
 		default:
 			unreachable();
@@ -464,6 +475,17 @@ static LLVMValueRef valueTranslate(IRContext *ctx, const Node *node, IRScope *sc
 			}
 			return strctValue;
 
+		case (NODEVALUE_TUPLE):
+			LLVMTypeRef tuple = typeGetRef(ctx, node->solvedType);
+			LLVMValueRef tupleValue = LLVMGetUndef(tuple);
+
+			dynlist_forEach(node->value.tuple.values, it) {
+				LLVMValueRef value = node_translate(ctx, *it.elem, scope, false);
+
+				tupleValue = LLVMBuildInsertValue(ctx->builder, tupleValue, value, it.idx, "tuple.tmp");
+			}
+			return tupleValue;
+
 		default: unreachable();
 	}
 }
@@ -538,6 +560,45 @@ static u64 structGetMemberIdx(const Type *t, StringView name) {
 			return it.idx;
 	}
 	unreachable();
+}
+
+static LLVMValueRef accessTranslate(IRContext *ctx, const Node *node, IRScope *scope, bool needAddr) {
+	switch (node->access.kind) {
+		case (NODEACCESS_ARRAY):
+			LLVMTypeRef elemTRef = typeGetStorageRef(ctx, node->solvedType);
+			LLVMValueRef fp = node_translate(ctx, node->access.from, scope, false);
+			LLVMValueRef data = LLVMBuildExtractValue(ctx->builder, fp, 0, "access.data");
+			LLVMValueRef index = node_translate(ctx, node->access.arrayIndex, scope, false);
+
+			LLVMValueRef elemPtr = LLVMBuildGEP2(ctx->builder, elemTRef, data, &index, 1, "access.ptr");
+			
+			if (needAddr)
+				return elemPtr;
+			return LLVMBuildLoad2(ctx->builder, elemTRef, elemPtr, "access.elem");
+
+		case (NODEACCESS_STRUCT):
+			Type *structType = node->access.from->solvedType;
+			u64 idx = structGetMemberIdx(structType, node->access.structMember);
+			LLVMTypeRef structRef = typeGetRef(ctx, structType);
+
+			if (needAddr) {
+				LLVMValueRef basePtr = 
+					node_translate(ctx, node->access.from, scope, true);
+				return LLVMBuildStructGEP2(ctx->builder, structRef, basePtr, idx, "field.ptr");
+			}
+
+			LLVMValueRef base = 
+				node_translate(ctx, node->access.from, scope, false);
+			return LLVMBuildExtractValue(ctx->builder, base, idx, "field");
+
+		case (NODEACCESS_TUPLE):
+			LLVMValueRef tupleFrom = 
+				node_translate(ctx, node->access.from, scope, false);
+			return LLVMBuildExtractValue(ctx->builder, tupleFrom, node->access.tupleIndex, "tuple.elem");
+
+		default:
+			unreachable();
+	}
 }
 
 static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *scope, bool needAddr) {
@@ -662,32 +723,8 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 		case (NODE_RUNARY):
 			return runaryTranslate(ctx, node, scope);
 
-		case (NODE_ACCESS_ARRAY):
-			LLVMTypeRef elemTRef = typeGetStorageRef(ctx, node->solvedType);
-			LLVMValueRef fp = node_translate(ctx, node->accessArray.from, scope, false);
-			LLVMValueRef data = LLVMBuildExtractValue(ctx->builder, fp, 0, "access.data");
-			LLVMValueRef index = node_translate(ctx, node->accessArray.index, scope, false);
-
-			LLVMValueRef elemPtr = LLVMBuildGEP2(ctx->builder, elemTRef, data, &index, 1, "access.ptr");
-			
-			if (needAddr)
-				return elemPtr;
-			return LLVMBuildLoad2(ctx->builder, elemTRef, elemPtr, "access.elem");
-
 		case (NODE_ACCESS):
-			Type *structType = node->access.from->solvedType;
-			u64 idx = structGetMemberIdx(structType, node->access.accessing);
-			LLVMTypeRef structRef = typeGetRef(ctx, structType);
-
-			if (needAddr) {
-				LLVMValueRef basePtr = 
-					node_translate(ctx, node->access.from, scope, true);
-				return LLVMBuildStructGEP2(ctx->builder, structRef, basePtr, idx, "field.ptr");
-			}
-
-			LLVMValueRef base = 
-				node_translate(ctx, node->access.from, scope, false);
-			return LLVMBuildExtractValue(ctx->builder, base, idx, "field");
+			return accessTranslate(ctx, node, scope, needAddr);
 
 		case (NODE_CAST):
 			return castTranslate(ctx, node, scope);

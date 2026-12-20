@@ -100,13 +100,14 @@ static bool parseRunary(Parser *parser, const Lexer *lexer, Node *dest, const ch
 			Node *fromLCB = node_create(dest->allocator, NODE_INVALID);
 
 			*fromLCB = *dest;
-			dest->kind = NODE_ACCESS_ARRAY;
-			dest->accessArray = (NodeAccessArray){
+			dest->kind = NODE_ACCESS;
+			dest->access = (NodeAccess){
+				.kind = NODEACCESS_ARRAY,
 				.from = fromLCB,
 			};
 
-			dest->accessArray.index = handleExpression(parser, lexer, filePath);
-			if (!dest->accessArray.index)
+			dest->access.arrayIndex = handleExpression(parser, lexer, filePath);
+			if (!dest->access.arrayIndex)
 				return false;
 			if (!expect(parser, lexer, TOKEN_RBRACKET, filePath))
 				return false;
@@ -144,13 +145,14 @@ static bool parseRunary(Parser *parser, const Lexer *lexer, Node *dest, const ch
 			*fromDot = *dest;
 			dest->kind = NODE_ACCESS;
 			dest->access = (NodeAccess){
+				.kind = NODEACCESS_STRUCT,
 				.from = fromDot,
 			};
 
 			tok = expect(parser, lexer, TOKEN_IDENT, filePath);
 			if (!tok)
 				return false;
-			dest->access.accessing = tok->ident;
+			dest->access.structMember = tok->ident;
 			break ;
 
 		default:
@@ -181,6 +183,32 @@ static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath,
 		case (TOKEN_LPAREN):
 			if (!prattParse(parser, lexer, filePath, &lnode, 0))
 				return false;
+			if (peek(parser, lexer) == TOKEN_COMMA) {
+				skip(parser);
+				Dynlist(Node *)values;
+				dynlist_init(parser->allocator, &values);
+
+				Node *value = 
+					node_create(parser->allocator, NODE_INVALID);
+				*value = lnode;
+
+				lnode.kind = NODE_VALUE;
+				lnode.value = (NodeValue){
+					.kind = NODEVALUE_TUPLE,
+					.tuple = {
+						.values = values,
+					}
+				};
+				dynlist_pushBack(&lnode.value.tuple.values, &value);
+				do {
+					value = handleExpression(parser, lexer, filePath);
+					if (!value) {
+						node_destroyInner(&lnode);
+						return false;
+					}
+					dynlist_pushBack(&lnode.value.tuple.values, &value);
+				} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
+			}
 			if (!expect(parser, lexer, TOKEN_RPAREN, filePath)) {
 				node_destroyInner(&lnode);
 				return false;
@@ -457,6 +485,30 @@ static bool handleTypeStruct(Parser *parser, const Lexer *lexer, Node *dst, cons
 	return true;
 }
 
+static bool handleTypeTuple(Parser *parser, const Lexer *lexer, Node *dst, const char *filePath) {
+	Dynlist(Node *) types;
+	dynlist_init(parser->allocator, &types);
+	
+	dst->type = (NodeType){
+		.kind = NODETYPE_TUPLE,
+		.tuple = {
+			.types = types,
+		}
+	};
+
+	do {
+		skipNewlines(parser, lexer);
+		Node *type = handleType(parser, lexer, filePath);
+		if (!type)
+			return false;
+		dynlist_pushBack(&dst->type.tuple.types, &type);
+	} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
+	skipNewlines(parser, lexer);
+	if (!expect(parser, lexer, TOKEN_RPAREN, filePath))
+		return false;
+	return true;
+}
+
 static Node *handleType(Parser *parser, const Lexer *lexer, const char *filePath) {
 	Node *node = node_create(parser->allocator, NODE_TYPE);
 
@@ -485,6 +537,14 @@ static Node *handleType(Parser *parser, const Lexer *lexer, const char *filePath
 			}
 			break ;
 
+		case (TOKEN_LPAREN):
+			tok = consume(parser, lexer);
+			if (!handleTypeTuple(parser, lexer, node, filePath)) {
+				node_destroy(node);
+				return nullptr;
+			}
+			break ;
+
 		default:
 			parserError(consume(parser, lexer), filePath, 
 				"expected type definition");
@@ -498,12 +558,13 @@ static Node *handleType(Parser *parser, const Lexer *lexer, const char *filePath
 }
 
 static bool handleLetStructMembers(Parser *parser, const Lexer *lexer, Node *block, const char *filePath) {
-	Dynlist(Node *) letNodeTmp;
-	dynlist_init(parser->allocator, &letNodeTmp);
+	Dynlist(Node *) letNodes;
+	dynlist_init(parser->allocator, &letNodes);
 
 	Dynlist(StringView) memberNames;
 	dynlist_init(parser->allocator, &memberNames);
 
+	bool ret = true;
 	do {
 		Node *node = node_create(parser->allocator, NODE_LET);
 
@@ -512,8 +573,8 @@ static bool handleLetStructMembers(Parser *parser, const Lexer *lexer, Node *blo
 		const Token *tok = expect(parser, lexer, TOKEN_IDENT, filePath);
 		if (!tok) {
 			node_destroy(node);
-			dynlist_destroy(memberNames);
-			return false;
+			ret = false;
+			goto end;
 		}
 
 		StringView accessing = tok->ident;
@@ -523,32 +584,32 @@ static bool handleLetStructMembers(Parser *parser, const Lexer *lexer, Node *blo
 			tok = expect(parser, lexer, TOKEN_IDENT, filePath);
 			if (!tok) {
 				node_destroy(node);
-				dynlist_destroy(memberNames);
-				return false;
+				ret = false;
+				goto end;
 			}
 			node->let.name = tok->ident;
 		}
 		else
 			node->let.name = accessing;
 		node->let.type = nodeTypeAuto(parser);
-		dynlist_pushBack(&letNodeTmp, &node);
+		dynlist_pushBack(&letNodes, &node);
 		dynlist_pushBack(&memberNames, &accessing);
 	} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
 	skipNewlines(parser, lexer);
 	if (!expect(parser, lexer, TOKEN_RCBRACKET, filePath)) {
-		dynlist_destroy(memberNames);
-		return false;
+		ret = false;
+		goto end;
 	}
 
 	if (!expect(parser, lexer, TOKEN_ASSIGN, filePath)) {
-		dynlist_destroy(memberNames);
-		return false;
+		ret = false;
+		goto end;
 	}
 
 	Node *expr = handleExpression(parser, lexer, filePath);
 	if (!expr) {
-		dynlist_destroy(memberNames);
-		return false;
+		ret = false;
+		goto end;
 	}
 
 	Node *storedExpr = node_create(parser->allocator, NODE_LET);
@@ -559,7 +620,7 @@ static bool handleLetStructMembers(Parser *parser, const Lexer *lexer, Node *blo
 	};
 
 	dynlist_pushBack(&block->block.nodes, &storedExpr);
-	dynlist_forEach(letNodeTmp, it) {
+	dynlist_forEach(letNodes, it) {
 		Node *node = *it.elem;
 		
 		Node *fromVar = node_create(parser->allocator, NODE_VAR);
@@ -567,15 +628,128 @@ static bool handleLetStructMembers(Parser *parser, const Lexer *lexer, Node *blo
 
 		node->let.expr = node_create(parser->allocator, NODE_ACCESS);
 		node->let.expr->access = (NodeAccess){
-			.accessing = memberNames[it.idx],
+			.kind = NODEACCESS_STRUCT,
 			.from = fromVar,
+			.structMember = memberNames[it.idx]
 		};
 		dynlist_pushBack(&block->block.nodes, &node);
 	}
 
+end:
 	dynlist_destroy(memberNames);
-	dynlist_destroy(letNodeTmp);
-	return true;
+	if (!ret) {
+		dynlist_forEach(letNodes, it)
+			node_destroy(*it.elem);
+	}
+	dynlist_destroy(letNodes);
+	return ret;
+}
+
+static bool handleLetTuple(Parser *parser, const Lexer *lexer, Node *block, const char *filePath) {
+	Dynlist(Node *) letNodes;
+	dynlist_init(parser->allocator, &letNodes);
+
+	bool ret = true;
+	do {
+		Node *node = node_create(parser->allocator, NODE_LET);
+
+		const Token *tok = consume(parser, lexer);
+		switch (tok->kind) {
+			case (TOKEN_IDENT):
+				node->let.name = tok->ident;
+				break ;
+
+			case (TOKEN_WILDCARD):
+				node->let.name = parserTmpVar(parser);
+				break ;
+
+			default:
+				parserError(tok, filePath, "expected identifier or wildcard");
+				node_destroy(node);
+				ret = false;
+				goto end;
+		}
+		dynlist_pushBack(&letNodes, &node);
+	} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
+	if (!expect(parser, lexer, TOKEN_RPAREN, filePath)) {
+		ret = false;
+		goto end;
+	}
+
+	if (peek(parser, lexer) == TOKEN_COLON) {
+		skip(parser);
+
+		Node *type = handleType(parser, lexer, filePath);
+		if (!type) {
+			ret = false;
+			goto end;
+		}
+
+		if (type->type.kind != NODETYPE_TUPLE) {
+			parserError(type->token, filePath, "expected tuple type");
+			node_destroy(type);
+			ret = false;
+			goto end;
+		}
+
+		if (dynlist_size(letNodes) != dynlist_size(type->type.tuple.types)) {
+			parserError(type->token, filePath, "tuple size doesn't match expected type");
+			node_destroy(type);
+			ret = false;
+			goto end;
+		}
+
+		dynlist_forEach(letNodes, it)
+			(*it.elem)->let.type = type->type.tuple.types[it.idx];
+		dynlist_destroy(type->type.tuple.types);
+		type->type.tuple.types = nullptr;
+	}
+	else {
+		dynlist_forEach(letNodes, it)
+			(*it.elem)->let.type = nodeTypeAuto(parser);
+	}
+
+	if (peek(parser, lexer) != TOKEN_ASSIGN)
+		goto end;
+
+	skip(parser);
+
+	Node *expr = handleExpression(parser, lexer, filePath);
+	if (!expr) {
+		ret = false;
+		goto end;
+	}
+
+	Node *storedExpr = node_create(parser->allocator, NODE_LET);
+	storedExpr->let = (NodeLet){
+		.name = parserTmpVar(parser),
+		.type = nodeTypeAuto(parser),
+		.expr = expr,
+	};
+
+	dynlist_pushBack(&block->block.nodes, &storedExpr);
+	dynlist_forEach(letNodes, it) {
+		Node *node = *it.elem;
+		
+		Node *fromVar = node_create(parser->allocator, NODE_VAR);
+		fromVar->var = storedExpr->let.name;
+		
+		node->let.expr = node_create(parser->allocator, NODE_ACCESS);
+		node->let.expr->access = (NodeAccess){
+			.kind = NODEACCESS_TUPLE,
+			.from = fromVar,
+			.tupleIndex = it.idx,
+		};
+		dynlist_pushBack(&block->block.nodes, &node);
+	}
+
+end:;
+	if (!ret) {
+		dynlist_forEach(letNodes, it)
+			node_destroy(*it.elem);
+	}
+	dynlist_destroy(letNodes);
+	return ret;
 }
 
 static bool handleLet(Parser *parser, const Lexer *lexer, Node *block, const char *filePath) {
@@ -609,6 +783,9 @@ static bool handleLet(Parser *parser, const Lexer *lexer, Node *block, const cha
 
 		case (TOKEN_LCBRACKET):
 			return handleLetStructMembers(parser, lexer, block, filePath);
+
+		case (TOKEN_LPAREN):
+			return handleLetTuple(parser, lexer, block, filePath);
 
 		default:
 			parserError(tok, filePath, "unexpected token");

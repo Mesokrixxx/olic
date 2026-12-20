@@ -25,6 +25,7 @@ typedef enum {
 	TYPE_ARRAY,
 	TYPE_ARRAY_RAW,
 	TYPE_STRUCT,
+	TYPE_TUPLE,
 } TypeKind;
 
 typedef struct type Type;
@@ -39,6 +40,7 @@ typedef union {
 	struct { Type *retType; Dynlist(Type *) argTypes; } fn;
 	struct { Type *elemType; } array;
 	struct { Dynlist(TypeDescStruct) members; } strct;
+	struct { Dynlist(Type *) elemTypes; } tuple;
 } TypeDesc;
 
 struct type {
@@ -54,6 +56,7 @@ Type *type_array(Allocator *allocator, Type *elemType);
 Type *type_arrayRaw(Allocator *allocator, Type *elemType);
 bool type_structAddMember(Type *dest, Type *member, StringView name);
 Type *type_structGetMember(const Type *t, StringView name);
+void type_tupleAddMember(Type *dest, const Type *t);
 bool type_eq(const Type *t1, const Type *t2);
 bool type_isAuto(const Type *t);
 bool type_isSigned(const Type *t);

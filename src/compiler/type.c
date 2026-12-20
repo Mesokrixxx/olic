@@ -26,6 +26,10 @@ Type *type_create(Allocator *allocator, TypeKind kind) {
 			dynlist_init(allocator, &type->desc.strct.members);
 			break ;
 
+		case (TYPE_TUPLE):
+			dynlist_init(allocator, &type->desc.tuple.elemTypes);
+			break ;
+
 		default:
 			break ;
 	}
@@ -78,6 +82,10 @@ Type *type_structGetMember(const Type *t, StringView name) {
 			return it.elem->type;
 	}
 	return nullptr;
+}
+
+void type_tupleAddMember(Type *dest, const Type *t) {
+	dynlist_pushBack(&dest->desc.tuple.elemTypes, &t);
 }
 
 bool type_isSigned(const Type *t) {
@@ -134,6 +142,17 @@ bool type_eq(const Type *t1, const Type *t2) {
 				if (!stringview_eq(it.elem->name, t2Member->name))
 					return false;
 				if (!type_eq(it.elem->type, t2Member->type))
+					return false;
+			}
+			return true;
+
+		case (TYPE_TUPLE):
+			if (dynlist_size(t1->desc.tuple.elemTypes) != dynlist_size(t2->desc.tuple.elemTypes))
+				return false;
+			dynlist_forEach(t1->desc.tuple.elemTypes, it) {
+				Type *t2Type = t2->desc.tuple.elemTypes[it.idx];
+
+				if (!type_eq(*it.elem, t2Type))
 					return false;
 			}
 			return true;
@@ -222,11 +241,6 @@ void type_dump(const Type *t) {
 			break ;
 
 		case (TYPE_STRUCT):
-			if (!dynlist_size(t->desc.strct.members)) {
-				print("{}");
-				break ;
-			}
-
 			print("{ ");
 			dynlist_forEach(t->desc.strct.members, it) {
 				print("{}: ", it.elem->name);
@@ -235,6 +249,16 @@ void type_dump(const Type *t) {
 					print(", ");
 			}
 			print(" }");
+			break ;
+
+		case (TYPE_TUPLE):
+			print("(");
+			dynlist_forEach(t->desc.tuple.elemTypes, it) {
+				type_dump(*it.elem);
+				if (it.idx + 1 != it.end)
+					print(", ");
+			}
+			print(")");
 			break ;
 
 		default:
@@ -262,6 +286,12 @@ void type_destroy(Type *type) {
 			dynlist_forEach(type->desc.strct.members, it)
 				type_destroy(it.elem->type);
 			dynlist_destroy(type->desc.strct.members);
+			break ;
+
+		case (TYPE_TUPLE):
+			dynlist_forEach(type->desc.tuple.elemTypes, it)
+				type_destroy(*it.elem);
+			dynlist_destroy(type->desc.tuple.elemTypes);
 			break ;
 			
 		default:

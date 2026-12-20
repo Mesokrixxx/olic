@@ -26,6 +26,10 @@ static bool escapeDecode(char c, char *out) {
 	}
 }
 
+static bool isCForIdent(char c) {
+	return isalnum(c) || c == '_';
+}
+
 Lexer *lexer_create(Allocator *allocator) {
 	Dynlist(Token) tokens;
 	dynlist_init(allocator, &tokens, 32);
@@ -74,11 +78,11 @@ bool lexer_tokenize(Lexer *lexer, const File *file, const char *filePath) {
 			continue ;
 		}
 
-		else if (isalpha(c) || c == '_') {
+		else if (isalpha(c) || (c == '_' && isCForIdent(content[i + 1]))) {
 			StringView sv = { .str = content + i };
 
 			i++;
-			while (isalnum(content[i]) || content[i] == '_')
+			while (isCForIdent(content[i]))
 				i++;
 			sv.len = content + i - sv.str;
 			tok.kind = token_keywordGet(sv);

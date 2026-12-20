@@ -17,3 +17,4 @@
 - debug infos handling (handling -debug flag properly)
 - references
 - ... implementations for struct
+- warnings (unused variables, wrong return type, etc)

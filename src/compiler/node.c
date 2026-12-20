@@ -169,16 +169,26 @@ void node_dump(const Node *node) {
 			print("{}", token_kindSV(node->unary.op));
 			break ;
 
-		case (NODE_ACCESS_ARRAY):
-			node_dump(node->accessArray.from);
-			print("[");
-			node_dump(node->accessArray.index);
-			print("]");
-			break ;
-
 		case (NODE_ACCESS):
 			node_dump(node->access.from);
-			print(".{}", node->access.accessing);
+			switch (node->access.kind) {
+				case (NODEACCESS_ARRAY):
+					print("[");
+					node_dump(node->access.arrayIndex);
+					print("]");
+					break ;
+
+				case (NODEACCESS_STRUCT):
+					print(".{}", node->access.structMember);
+					break ;
+
+				case (NODEACCESS_TUPLE):
+					print("[{}]", node->access.tupleIndex);
+					break ;
+
+				default:
+					unreachable();
+			}
 			break ;
 
 		case (NODE_TYPE):
@@ -215,17 +225,26 @@ void node_dump(const Node *node) {
 					break ;
 
 				case (NODETYPE_STRUCT):
-					print("{\n");
-					index++;
+					print("{ ");
 					dynlist_forEach(node->type.strct.members, it) {
 						const NodeTypeStructMember *current = it.elem;
 
-						print("{t' '{}}{}: ", index * 4, current->name);
+						print("{}: ", current->name);
 						node_dump(current->type);
-						print("\n");
+						if (it.idx + 1 != it.end)
+							print(", ");
 					}
-					index--;
-					print("{t' '{}}}", index * 4);
+					print(" }");
+					break ;
+
+				case (NODETYPE_TUPLE):
+					print("(");
+					dynlist_forEach(node->type.tuple.types, it) {
+						node_dump(*it.elem);
+						if (it.idx + 1 != it.end)
+							print(", ");
+					}
+					print(")", index * 4);
 					break ;
 
 				default:
@@ -270,11 +289,6 @@ void node_dump(const Node *node) {
 					break ;
 
 				case (NODEVALUE_STRUCT):
-					if (!dynlist_size(node->value.strct.values)) {
-						print("{}");
-						break ;
-					}
-
 					print("{ ");
 					dynlist_forEach(node->value.strct.values, it) {
 						node_dump(*it.elem);
@@ -282,6 +296,16 @@ void node_dump(const Node *node) {
 							print(", ");
 					}
 					print(" }");
+					break ;
+
+				case (NODEVALUE_TUPLE):
+					print("(");
+					dynlist_forEach(node->value.tuple.values, it) {
+						node_dump(*it.elem);
+						if (it.idx + 1 != it.end)
+							print(", ");
+					}
+					print(")");
 					break ;
 
 				default:
@@ -366,13 +390,16 @@ void node_destroyInner(Node *node) {
 			node_destroy(node->unary.expr);
 			break ;
 
-		case (NODE_ACCESS_ARRAY):
-			node_destroy(node->accessArray.from);
-			node_destroy(node->accessArray.index);
-			break ;
-
 		case (NODE_ACCESS):
 			node_destroy(node->access.from);
+			switch (node->access.kind) {
+				case (NODEACCESS_ARRAY):
+					node_destroy(node->access.arrayIndex);
+					break ;
+
+				default:
+					break ;
+			}
 			break ;
 
 		case (NODE_CAST):

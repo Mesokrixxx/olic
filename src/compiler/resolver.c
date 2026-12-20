@@ -128,6 +128,16 @@ static Type *typeFromNode(Resolver *resolver, Node *node, const char *filePath) 
 			}
 			break ;
 
+		case (NODETYPE_TUPLE):
+			type = type_create(allocator(resolver->arena), TYPE_TUPLE);
+			dynlist_forEach(node->type.tuple.types, it) {
+				Type *valueType = typeFromNode(resolver, *it.elem, filePath);
+				if (!valueType)
+					return nullptr;
+				type_tupleAddMember(type, valueType);
+			}
+			break ;
+
 		default:
 			unreachable();
 	}
@@ -373,6 +383,48 @@ static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, 
 			}
 			return expectedType;
 
+		case (NODEVALUE_TUPLE):
+			bool isAutoTuple = !expectedType || type_isAuto(expectedType);
+
+			if (!isAutoTuple) {
+				if (expectedType->kind != TYPE_TUPLE) {
+					resolverError(node, filePath, "unexpected tuple value");
+					return nullptr;
+				}
+
+				if (dynlist_size(expectedType->desc.tuple.elemTypes) != dynlist_size(node->value.tuple.values)) {
+					resolverError(node, filePath, "expected tuple type size differ with given tuple");
+					return nullptr;
+				}
+			}
+
+			Type *tupleType = type_create(allocator(resolver->arena), TYPE_TUPLE);
+
+			dynlist_forEach(node->value.tuple.values, it) {
+				Type *expectedElemType = !isAutoTuple 
+					? expectedType->desc.tuple.elemTypes[it.idx]
+					: nullptr;
+				Type *elemType = resolveExpression(
+					resolver, *it.elem, scope, 
+					expectedElemType ? type_isAuto(expectedElemType) ? nullptr : expectedElemType : nullptr, 
+					filePath);
+				if (!elemType)
+					return nullptr;
+
+				if (expectedElemType) {
+					if (!type_isAuto(expectedElemType)) {
+						if (!addCastIfNeeded(resolver, it.elem, elemType, expectedElemType, filePath))
+							return nullptr;
+						elemType = expectedElemType;
+					}
+					else
+						*expectedElemType = *elemType;
+				}
+				type_tupleAddMember(tupleType, elemType);
+			}
+
+			return tupleType;
+
 		default:
 			unreachable();
 	}
@@ -387,7 +439,7 @@ static Type *resolveCallMethod(Resolver *resolver, Node *node, ResolverScope *sc
 	if (!fromType)
 		return nullptr;
 
-	StringView accessing = caller->access.accessing;
+	StringView accessing = caller->access.structMember;
 
 	if (fromType->kind == TYPE_ARRAY && stringview_eq(accessing, STRINGVIEW("size")) && !argCount) {
 		node->kind = NODE_BUILTIN;
@@ -445,6 +497,58 @@ static Type *resolveCallBuiltin(Resolver *resolver, Node *node, ResolverScope *s
 	return nullptr;
 }
 
+static Type *resolveAccess(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
+	Type *fromType = resolveExpression(resolver, node->access.from, scope, nullptr, filePath);
+	if (!fromType)
+		return nullptr;
+
+	switch (node->access.kind) {
+		case (NODEACCESS_ARRAY):
+			if (fromType->kind != TYPE_ARRAY) {
+				resolverError(node, filePath, "accessing non-array value");
+				return nullptr;
+			}
+
+			Type *indexTypeArray = resolveExpression(resolver, node->access.arrayIndex, scope, resolver->primitiveTypes[ANY_U64], filePath);
+			if (!indexTypeArray)
+				return nullptr;
+			if (!addCastIfNeeded(resolver, &node->access.arrayIndex, indexTypeArray, resolver->primitiveTypes[ANY_U64], filePath))
+				return nullptr;
+
+			return fromType->desc.array.elemType;
+
+		case (NODEACCESS_STRUCT):
+			switch (fromType->kind) {
+				case (TYPE_STRUCT):
+					Type *memberType = type_structGetMember(fromType, node->access.structMember);
+					if (!memberType) {
+						resolverError(node, filePath, "no such member in struct");
+						return nullptr;
+					}
+					return memberType;
+
+				default:
+					resolverError(node, filePath, "accessing non accessable value");
+					return nullptr;
+			}
+
+		case (NODEACCESS_TUPLE):
+			if (fromType->kind != TYPE_TUPLE) {
+				resolverError(node, filePath, "tuple access on non tuple type");
+				return nullptr;
+			}
+
+			if (node->access.tupleIndex >= dynlist_size(fromType->desc.tuple.elemTypes)) {
+				resolverError(node, filePath, "tuple index out of range");
+				return nullptr;
+			}
+			return fromType->desc.tuple.elemTypes[node->access.tupleIndex];
+
+		default:
+			unreachable();
+	}
+}
+
 static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverScope *scope, Type *expectedType, const char *filePath) {
 	switch (node->kind) {
 		case (NODE_CALL):
@@ -495,42 +599,8 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 		case (NODE_RUNARY):
 			return resolveUnary(resolver, node, scope, filePath);
 
-		case (NODE_ACCESS_ARRAY):
-			Type *fromTypeArray = resolveExpression(resolver, node->accessArray.from, scope, nullptr, filePath);
-			if (!fromTypeArray)
-				return nullptr;
-			if (fromTypeArray->kind != TYPE_ARRAY) {
-				resolverError(node, filePath, "accessing non-array value");
-				return nullptr;
-			}
-
-			Type *indexTypeArray = resolveExpression(resolver, node->accessArray.index, scope, resolver->primitiveTypes[ANY_U64], filePath);
-			if (!indexTypeArray)
-				return nullptr;
-			if (!addCastIfNeeded(resolver, &node->accessArray.index, indexTypeArray, resolver->primitiveTypes[ANY_U64], filePath))
-				return nullptr;
-
-			return fromTypeArray->desc.array.elemType;
-
 		case (NODE_ACCESS):
-			Type *fromType = resolveExpression(resolver, node->access.from, scope, nullptr, filePath);
-			if (!fromType)
-				return nullptr;
-
-			switch (fromType->kind) {
-				case (TYPE_STRUCT):
-					Type *memberType = type_structGetMember(fromType, node->access.accessing);
-					if (!memberType) {
-						resolverError(node, filePath, "no such member in struct");
-						return nullptr;
-					}
-					return memberType;
-
-				default:
-					resolverError(node, filePath, "accessing non accessable value");
-					return nullptr;
-			}
-			
+			return resolveAccess(resolver, node, scope, filePath);
 
 		case (NODE_CAST):
 			Type *castType = typeFromNode(resolver, node->cast.type, filePath);

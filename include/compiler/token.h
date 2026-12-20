@@ -48,7 +48,8 @@
 	X(LBRACKET, "[") \
 	X(RBRACKET, "]") \
 	X(COMMA, ",") \
-	X(DOT, ".")
+	X(DOT, ".") \
+	X(WILDCARD, "_")
 
 typedef enum : u8 {
 #define X(name, _) CONCAT(TOKEN_, name),

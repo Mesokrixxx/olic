@@ -1,22 +1,22 @@
 fn tmp(): (i8, u8, bool) {
-	return (1, 2, true)
+    return (1, 2, true)
 }
 
 fn tmp2() {
-	return (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+    return (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
 }
 
 fn main() {
-	let (x, y): (
-		i32, 
-		f32
-	) = (5, 2)
-	let (z, w) = (x, 50.0) 
+    let (x, y): (
+        i32, 
+        f32
+    ) = (5, 2)
+    let (z, w) = (x, 50.0) 
 
-	let (a, _, b) = tmp()
-	// let (first, ...) = tmp()
-	// let (..., last) = tmp()
+    let (a, _, b) = tmp()
+    // let (first, ...) = tmp()
+    // let (..., last) = tmp()
 
-	// (first, ..., last) = tmp2()
-	return first + last
+    // (first, ..., last) = tmp2()
+    return 0
 }
