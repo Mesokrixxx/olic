@@ -29,41 +29,32 @@ static ResolverScope *scopeCreate(Resolver *resolver, ResolverScope *parent) {
 	return scope;
 }
 
-static void scopeAdd(ResolverScope *scope, StringView name, Type *type) {
-	map_insert(scope->values, &name, &type);
+static Type *_scopeGetIntern(ResolverScope *scope, StringView name) {
+	if (!scope)
+		return nullptr;
+
+	Type **storedType = 
+		map_get(scope->values, &name);
+	return storedType ? *storedType : _scopeGetIntern(scope->parent, name);
 }
 
-static Type *_scopeGetIntern(ResolverScope *scope, const Node *node) {
-	Type *type = nullptr;
-
-	switch (node->kind) {
-		case (NODE_VAR):
-			Type **storedType = map_get(scope->values, &node->var);
-			if (storedType)
-				type = *storedType;
-			break ;
-
-		default:
-			unreachable();
-	}
-
-	return type ? type : scope->parent ? _scopeGetIntern(scope->parent, node) : nullptr;
-}
-
-static Type *scopeGet(ResolverScope *scope, const Node *node, const char *filePath) {
-	Type *type = _scopeGetIntern(scope, node);
+static Type *scopeGet(ResolverScope *scope, StringView name, const Node *node, const char *filePath) {
+	Type *type = _scopeGetIntern(scope, name);
 
 	if (type)
 		return type;
-	switch (node->kind) {
-		case (NODE_VAR):
-			resolverError(node, filePath, "undefined variable");
-			break ;
-
-		default:
-			unreachable();
-	}
+	resolverError(node, filePath, "undefined variable");
 	return nullptr;
+}
+
+static bool scopeAdd(ResolverScope *scope, Node *node, StringView name, Type *type, const char *filePath) {
+	if (map_get(scope->values, &name)) {
+		resolverError(node, filePath, "redefinition of symbol");
+		return false;
+	}
+
+	map_insert(scope->values, &name, &type);
+	return true;
 }
 
 static Type *typeFromNode(Resolver *resolver, Node *node, const char *filePath) {
@@ -104,7 +95,7 @@ static Type *typeFromNode(Resolver *resolver, Node *node, const char *filePath) 
 			if (!elemType)
 				return nullptr;
 
-			type = type_array(allocator(resolver->arena), elemType);
+			type = type_array(allocator(resolver->arena), elemType, false, 0);
 			break ;
 
 		case (NODETYPE_ARRAY_RAW):
@@ -310,7 +301,7 @@ static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, 
 
 			switch (direct.kind) {
 				case (ANY_SV):
-					return type_array(allocator(resolver->arena), resolver->primitiveTypes[ANY_CHAR]);
+					return type_array(allocator(resolver->arena), resolver->primitiveTypes[ANY_CHAR], true, direct.sv.len);
 
 				default:
 					return resolver->primitiveTypes[direct.kind];
@@ -351,7 +342,7 @@ static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, 
 					return nullptr;
 			}
 
-			return elemExpected ? expectedType : type_array(allocator(resolver->arena), common);
+			return type_array(allocator(resolver->arena), elemExpected ? elemExpected : common, true, count);
 
 		case (NODEVALUE_STRUCT):
 			if (!expectedType || expectedType->kind != TYPE_STRUCT) {
@@ -492,7 +483,7 @@ static Type *resolveCallBuiltin(Resolver *resolver, Node *node, ResolverScope *s
 				.len = args[1]
 			}
 		};
-		return type_array(allocator(resolver->arena), elemType);
+		return type_array(allocator(resolver->arena), elemType, false, 0);
 	}
 	return nullptr;
 }
@@ -548,6 +539,19 @@ static Type *resolveAccess(Resolver *resolver, Node *node, ResolverScope *scope,
 					return fromType->desc.tuple.elemTypes[node->access.fixIndex.index];
 
 				case (TYPE_ARRAY):
+					if (fromType->desc.array.isSized) {
+						u64 size = fromType->desc.array.size;
+
+						if (node->access.fixIndex.fromEnd) {
+							node->access.fixIndex.index = size - 1 - node->access.fixIndex.index;
+							node->access.fixIndex.fromEnd = false;
+						}
+
+						if (node->access.fixIndex.index >= size) {
+							resolverError(node, filePath, "array index out of range");
+							return nullptr;
+						}
+					}
 					return fromType->desc.array.elemType;
 
 				default:
@@ -583,7 +587,16 @@ static Type *resolveRestIndexs(Resolver *resolver, Node *node, ResolverScope *sc
 			return ret;
 
 		case (TYPE_ARRAY):
-			return type_array(allocator(resolver->arena), fromType->desc.array.elemType);
+			if (fromType->desc.array.isSized) {
+				u64 size = fromType->desc.array.size;
+
+				if (before + after >= size) {
+					resolverError(node, filePath, "array size mismatch");
+					return nullptr;
+				}
+				return type_array(allocator(resolver->arena), fromType->desc.array.elemType, true, size - before - after);
+			}
+			return type_array(allocator(resolver->arena), fromType->desc.array.elemType, false, 0);
 
 		default:
 			resolverError(node, filePath, "rest pattern on non-indexable value");
@@ -669,7 +682,7 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 			return castType;
 
 		case (NODE_VAR):
-			return scopeGet(scope, node, filePath);
+			return scopeGet(scope, node->var, node, filePath);
 
 		case (NODE_VALUE):
 			return resolveValue(resolver, node, scope, expectedType, filePath);
@@ -692,6 +705,15 @@ static Type *resolveExpression(Resolver *resolver, Node *node, ResolverScope *sc
 static bool resolveLetPatternTuple(Type *letExprType, Node *node, const char *filePath) {
 	switch (letExprType->kind) {
 		case (TYPE_ARRAY):
+			if (letExprType->desc.array.isSized) {
+				u64 arraySize = letExprType->desc.array.size;
+				u64 destructurationSize = node->let.pattern.tuple.before + node->let.pattern.tuple.after;
+				
+				if (node->let.pattern.tuple.isVariadic ? arraySize < destructurationSize : arraySize != destructurationSize) {
+					resolverError(node, filePath, "array size mismatch");
+					return false;	
+				}
+			}
 			break ;
 
 		case (TYPE_TUPLE):
@@ -745,7 +767,8 @@ static bool resolveLet(Resolver *resolver, Node *node, ResolverScope *scope, con
 		return false;
 	}
 
-	scopeAdd(scope, node->let.name, letType);
+	if (!scopeAdd(scope, node, node->let.name, letType, filePath))
+		return false;
 	node->solvedType = letType;
 	return true;
 }
@@ -785,10 +808,12 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 
 				current->solvedType = argType;
 				dynlist_pushBack(&fnType->desc.fn.argTypes, &argType);
-				scopeAdd(argScope, current->arg.name, argType);
+				if (!scopeAdd(argScope, node, current->arg.name, argType, filePath))
+					return false;
 			}
 
-			scopeAdd(scope, node->fn.name, fnType);
+			if (!scopeAdd(scope, node, node->fn.name, fnType, filePath))
+				return false;
 			if (node->fn.block) {
 				if (!resolveStatement(resolver, node->fn.block, argScope, fnRetType, filePath))
 					return false;

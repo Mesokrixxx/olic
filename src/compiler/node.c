@@ -184,7 +184,7 @@ void node_dump(const Node *node) {
 
 				case (NODEACCESS_FIX_INDEX):
 					print("[{}{}]", 
-						node->access.fixIndex.fromEnd ? "tupleSize - 1 - " : "",
+						node->access.fixIndex.fromEnd ? "valueSize - 1 - " : "",
 						node->access.fixIndex.index);
 					break ;
 

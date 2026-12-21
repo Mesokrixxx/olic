@@ -50,10 +50,14 @@ Type *type_function(Allocator *allocator, Type *retType) {
 	return type;
 }
 
-Type *type_array(Allocator *allocator, Type *elemKind) {
+Type *type_array(Allocator *allocator, Type *elemKind, bool isSized, u64 size) {
 	Type *type =
 		type_create(allocator, TYPE_ARRAY);
-	type->desc.array.elemType = elemKind;
+	type->desc.array = (typeof(type->desc.array)){
+		.elemType = elemKind,
+		.isSized = isSized,
+		.size = size,
+	};
 	return type;
 }
 
@@ -237,7 +241,14 @@ void type_dump(const Type *t) {
 		case (TYPE_ARRAY):
 		case (TYPE_ARRAY_RAW):
 			type_dump(t->desc.array.elemType);
-			print("[{}]", t->kind == TYPE_ARRAY_RAW ? "*" : "");
+			print("[");
+			if (t->kind == TYPE_ARRAY) {
+				if (t->desc.array.isSized)
+					print("{}", t->desc.array.size);
+			}
+			else
+				print("*");
+			print("]");
 			break ;
 
 		case (TYPE_STRUCT):

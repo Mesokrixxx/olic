@@ -38,7 +38,7 @@ typedef struct {
 typedef union {
 	AnyKind primitive;
 	struct { Type *retType; Dynlist(Type *) argTypes; } fn;
-	struct { Type *elemType; } array;
+	struct { Type *elemType; bool isSized; u64 size; } array;
 	struct { Dynlist(TypeDescStruct) members; } strct;
 	struct { Dynlist(Type *) elemTypes; } tuple;
 } TypeDesc;
@@ -52,7 +52,7 @@ struct type {
 Type *type_create(Allocator *allocator, TypeKind kind);
 Type *type_primitive(Allocator *allocator, AnyKind primitive);
 Type *type_function(Allocator *allocator, Type *retType);
-Type *type_array(Allocator *allocator, Type *elemType);
+Type *type_array(Allocator *allocator, Type *elemType, bool isSized, u64 size);
 Type *type_arrayRaw(Allocator *allocator, Type *elemType);
 bool type_structAddMember(Type *dest, Type *member, StringView name);
 Type *type_structGetMember(const Type *t, StringView name);

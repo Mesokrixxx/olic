@@ -16,15 +16,15 @@ fn main() {
 
     let (_, ..., _, _) = tmp()
 
-	let array = [1, 2, 3, 4, 5, 6]
+    let array = [1, 2, 3, 4, 5, 6]
     let (head, ...tailArray) = array
-	let (..., tail) = array
-	let (...headArray, _) = array
+    let (..., tail) = array
+    let (...headArray, _) = array
 
     let (_, ...tailTuple) = tmp()
 
-	let tmp = [1, 2, 3]
-	let (_, _, _, test) = tmp
+    let tmp = [1, 2, 3]
+    let (_, _, ...test) = tmp
 
     // (first, _, last) = tmp()
 
