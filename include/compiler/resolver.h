@@ -9,6 +9,7 @@ typedef struct {
 	Arena *arena;
 	Type *primitiveTypes[_ANYKIND_COUNT];
 	Map *types;
+	Map *builtinsFn;
 	String tmpStringBuf;
 	u64 loopDepth;
 } Resolver;

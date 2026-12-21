@@ -19,3 +19,6 @@
 - ... implementations for struct
 - warnings (unused variables, wrong return type, etc)
 - wildcard should be usable everywhere (lets statement, function arg, etc)
+- runtime check with traps on array indexation with runtime defined size
+- constexpr / consteval equivalent
+- typeof(char[] or i32 or any type) isn't supported

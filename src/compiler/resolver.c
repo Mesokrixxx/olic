@@ -4,10 +4,38 @@
 #include "shic/error/error.h"
 #include <ctype.h>
 
+#define _BUILTINS_FUNCTION_LIST(X) \
+	X("slice", 2, false, Slice) \
+	X("typeof", 1, true, Typeof)
+
 typedef struct resolverScope {
 	struct resolverScope *parent;
 	Map *values;
 } ResolverScope;
+
+typedef Type *(*BuiltinFunctionCallback)(Resolver *, Node *, ResolverScope *, Type *, const char *);
+
+typedef struct {
+	StringView name;
+	u64 argCount;
+	bool typeRelated;
+} BuiltinFunction;
+
+static Hash builtinfunctionHash(Map *, const void *ptr) {
+	const BuiltinFunction *fn = ptr;
+
+	Hash hash = 
+		hash_add_sv(0xdeadbeef, fn->name);
+	hash = hash_add_u64(hash, fn->argCount);
+	return hash_add_bool(hash, fn->typeRelated);
+}
+
+static bool builtinfunctionCmp(Map *, const void *ptr1, const void *ptr2) {
+	const BuiltinFunction *fn1 = ptr1;
+	const BuiltinFunction *fn2 = ptr2;
+
+	return fn1->argCount == fn2->argCount && fn1->typeRelated && stringview_eq(fn1->name, fn2->name);
+}
 
 static void resolverError(const Node *node, const char *filePath, const char *msg) {
 	error("[{}:{}] {}", 
@@ -57,14 +85,14 @@ static bool scopeAdd(ResolverScope *scope, Node *node, StringView name, Type *ty
 	return true;
 }
 
-static Type *typeFromNode(Resolver *resolver, Node *node, const char *filePath) {
+static Type *typeFromNode(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath);
+
+static Type *typeFromNodeType(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
 	NodeType nodetype = node->type;
-	Type *type = nullptr;
-	
+
 	switch (nodetype.kind) {
 		case (NODETYPE_AUTO):
-			type = type_create(allocator(resolver->arena), TYPE_AUTO);
-			break ;
+			return type_create(allocator(resolver->arena), TYPE_AUTO);
 
 		case (NODETYPE_DIRECT):
 			Type **cachedTypePtr = map_get(resolver->types, &nodetype.name);
@@ -73,65 +101,95 @@ static Type *typeFromNode(Resolver *resolver, Node *node, const char *filePath) 
 				resolverError(node, filePath, "undefined type name");
 				return nullptr;	
 			}
-			type = cachedTypePtr ? *cachedTypePtr : nullptr;
-			break ;
+			return cachedTypePtr ? *cachedTypePtr : nullptr;
 
 		case (NODETYPE_FN):
-			Type *retType = typeFromNode(resolver, nodetype.fn.retType, filePath);
+			Type *retType = typeFromNode(resolver, nodetype.fn.retType, scope, filePath);
 			if (!retType)
 				return nullptr;
 
-			type = type_function(allocator(resolver->arena), retType);
+			Type *fnType = type_function(allocator(resolver->arena), retType);
 			dynlist_forEach(nodetype.fn.args, it) {
-				Type *argType = typeFromNode(resolver, *it.elem, filePath);
+				Type *argType = typeFromNode(resolver, *it.elem, scope, filePath);
 				if (!argType)
 					return nullptr;
-				dynlist_pushBack(&type->desc.fn.argTypes, &argType);
+				dynlist_pushBack(&fnType->desc.fn.argTypes, &argType);
 			}
-			break ;
+			return fnType;
 
 		case (NODETYPE_ARRAY):
-			Type *elemType = typeFromNode(resolver, nodetype.array.elemType, filePath);
+			Type *elemType = typeFromNode(resolver, nodetype.array.elemType, scope, filePath);
 			if (!elemType)
 				return nullptr;
 
-			type = type_array(allocator(resolver->arena), elemType, false, 0);
-			break ;
+			return type_array(allocator(resolver->arena), elemType, false, 0);
 
 		case (NODETYPE_ARRAY_RAW):
-			Type *elemTypeRaw = typeFromNode(resolver, nodetype.array.elemType, filePath);
+			Type *elemTypeRaw = typeFromNode(resolver, nodetype.array.elemType, scope, filePath);
 			if (!elemTypeRaw)
 				return nullptr;
 
-			type = type_arrayRaw(allocator(resolver->arena), elemTypeRaw);
-			break ;
+			return type_arrayRaw(allocator(resolver->arena), elemTypeRaw);
 
 		case (NODETYPE_STRUCT):
-			type = type_create(allocator(resolver->arena), TYPE_STRUCT);
+			Type *structType = type_create(allocator(resolver->arena), TYPE_STRUCT);
 			dynlist_forEach(node->type.strct.members, it) {
-				Type *valueType = typeFromNode(resolver, it.elem->type, filePath);
+				Type *valueType = typeFromNode(resolver, it.elem->type, scope, filePath);
 				if (!valueType)
 					return nullptr;
-				if (!type_structAddMember(type, valueType, it.elem->name)) {
+				if (!type_structAddMember(structType, valueType, it.elem->name)) {
 					resolverError(node, filePath, "member already exists");
 					return nullptr;
 				}
 			}
-			break ;
+			return structType;
 
 		case (NODETYPE_TUPLE):
-			type = type_create(allocator(resolver->arena), TYPE_TUPLE);
+			Type *typeTuple = type_create(allocator(resolver->arena), TYPE_TUPLE);
 			dynlist_forEach(node->type.tuple.types, it) {
-				Type *valueType = typeFromNode(resolver, *it.elem, filePath);
+				Type *valueType = typeFromNode(resolver, *it.elem, scope, filePath);
 				if (!valueType)
 					return nullptr;
-				type_tupleAddMember(type, valueType);
+				type_tupleAddMember(typeTuple, valueType);
 			}
-			break ;
+			return typeTuple;
 
 		default:
 			unreachable();
 	}
+}
+
+static Type *typeFromNode(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
+	Type *type = nullptr;
+	
+	switch (node->kind) {
+		case (NODE_TYPE):
+			type = typeFromNodeType(resolver, node, scope, filePath);
+			break ;
+
+		case (NODE_CALL):
+			if (node->call.caller->kind != NODE_VAR) {
+				resolverError(node->call.caller, filePath, "expected type-function name");
+				return nullptr;
+			}
+
+			BuiltinFunction fn = {
+				.name = node->call.caller->var,
+				.argCount = dynlist_size(node->call.args),
+				.typeRelated = true,
+			};
+			
+			BuiltinFunctionCallback *cb = map_get(resolver->builtinsFn, &fn);
+			if (!cb) {
+				resolverError(node->call.caller, filePath, "unknown type-function");
+				return nullptr;
+			}
+			type = (*cb)(resolver, node, scope, nullptr, filePath);
+			break ;
+
+		default:
+			unreachable();
+	}	
 
 	node->solvedType = type;
 	return type;
@@ -422,6 +480,11 @@ static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, 
 }
 
 static Type *resolveCallMethod(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
+	if (node->access.kind != NODEACCESS_NAME) {
+		resolverError(node, filePath, "method should be accessed by name");
+		unreachable(); // TODO shouldn't be allowed
+	}
+	
 	Node *caller = node->call.caller;
 	u64 argCount = dynlist_size(node->call.args);
 	
@@ -445,47 +508,64 @@ static Type *resolveCallMethod(Resolver *resolver, Node *node, ResolverScope *sc
 	return nullptr;
 }
 
-static Type *resolveCallBuiltin(Resolver *resolver, Node *node, ResolverScope *scope, Type *expectedType, const char *filePath) {
-	StringView builtinName = node->call.caller->var;
-	
+static Type *resolveCallBuiltinSlice(Resolver *resolver, Node *node, ResolverScope *scope, Type *expectedType, const char *filePath) {
 	Dynlist(Node *) args = node->call.args;
-	u64 argCount = dynlist_size(args);
-
-	if (stringview_eq(builtinName, STRINGVIEW("slice")) && argCount == 2) {
-		Type *elemType = nullptr;
-		if (expectedType) {
-			if (expectedType->kind != TYPE_ARRAY) {
-				resolverError(node, filePath, "slice must output an array");
-				return nullptr;
-			}
-			elemType = expectedType->desc.array.elemType;
-		}
-
-		Type *arg0Type = resolveExpression(resolver, args[0], scope, nullptr, filePath);
-		if (!arg0Type)
-			return nullptr;
-		if (arg0Type->kind != TYPE_ARRAY_RAW) {
-			resolverError(node, filePath, "slice must take raw array as first argument");
+	
+	Type *elemType = nullptr;
+	if (expectedType) {
+		if (expectedType->kind != TYPE_ARRAY) {
+			resolverError(node, filePath, "slice must output an array");
 			return nullptr;
 		}
-
-		Type *arg1Type = resolveExpression(resolver, args[1], scope, resolver->primitiveTypes[ANY_U64], filePath);
-		if (!arg1Type)
-			return nullptr;
-		if (!addCastIfNeeded(resolver, &args[1], arg1Type, resolver->primitiveTypes[ANY_U64], filePath))
-			return nullptr;
-
-		node->kind = NODE_BUILTIN;
-		node->callBuiltin = (NodeBuiltin){
-			.kind = BUILTIN_SLICE,
-			.slice = {
-				.ptr = args[0],
-				.len = args[1]
-			}
-		};
-		return type_array(allocator(resolver->arena), elemType, false, 0);
+		elemType = expectedType->desc.array.elemType;
 	}
-	return nullptr;
+
+	Type *arg0Type = resolveExpression(resolver, args[0], scope, nullptr, filePath);
+	if (!arg0Type)
+		return nullptr;
+	if (arg0Type->kind != TYPE_ARRAY_RAW) {
+		resolverError(node, filePath, "slice must take raw array as first argument");
+		return nullptr;
+	}
+
+	Type *arg1Type = resolveExpression(resolver, args[1], scope, resolver->primitiveTypes[ANY_U64], filePath);
+	if (!arg1Type)
+		return nullptr;
+	if (!addCastIfNeeded(resolver, &args[1], arg1Type, resolver->primitiveTypes[ANY_U64], filePath))
+		return nullptr;
+
+	node->kind = NODE_BUILTIN;
+	node->callBuiltin = (NodeBuiltin){
+		.kind = BUILTIN_SLICE,
+		.slice = {
+			.ptr = args[0],
+			.len = args[1]
+		}
+	};
+	return type_array(allocator(resolver->arena), elemType, false, 0);
+}
+
+static Type *resolveCallBuiltinTypeof(Resolver *resolver, Node *node, ResolverScope *scope, Type *, const char *filePath) {
+	Type *type = resolveExpression(resolver, node->call.args[0], scope, nullptr, filePath);
+	if (!type)
+		return nullptr;
+
+	node->kind = NODE_TYPE;
+	node->solvedType = type;
+	return type;
+}
+
+static Type *resolveCallBuiltin(Resolver *resolver, Node *node, ResolverScope *scope, Type *expectedType, const char *filePath) {
+	BuiltinFunction fn = {
+		.name = node->call.caller->var,
+		.argCount = dynlist_size(node->call.args),
+		.typeRelated = false,
+	};
+
+	BuiltinFunctionCallback *cb = map_get(resolver->builtinsFn, &fn);
+	if (!cb)
+		return nullptr;
+	return (*cb)(resolver, node, scope, expectedType, filePath);
 }
 
 static Type *resolveAccess(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
@@ -668,7 +748,7 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 			return resolveAccess(resolver, node, scope, filePath);
 
 		case (NODE_CAST):
-			Type *castType = typeFromNode(resolver, node->cast.type, filePath);
+			Type *castType = typeFromNode(resolver, node->cast.type, scope, filePath);
 			if (!castType)
 				return nullptr;
 
@@ -734,7 +814,7 @@ static bool resolveLetPatternTuple(Type *letExprType, Node *node, const char *fi
 }
 
 static bool resolveLet(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
-	Type *letType = typeFromNode(resolver, node->let.type, filePath);
+	Type *letType = typeFromNode(resolver, node->let.type, scope, filePath);
 	if (!letType)
 		return false;
 
@@ -778,7 +858,7 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 		case (NODE_FN):
 			const bool fnIsMain = stringview_eq(node->fn.name, STRINGVIEW("main"));
 
-			Type *fnRetType = typeFromNode(resolver, node->fn.returnType, filePath);
+			Type *fnRetType = typeFromNode(resolver, node->fn.returnType, scope, filePath);
 			if (!fnRetType)
 				return false;
 
@@ -798,7 +878,7 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 			ResolverScope *argScope = scopeCreate(resolver, scope);
 			dynlist_forEach(node->fn.args, it) {
 				Node *current = *it.elem;
-				Type *argType = typeFromNode(resolver, current->arg.type, filePath);
+				Type *argType = typeFromNode(resolver, current->arg.type, scope, filePath);
 				if (!argType)
 					return false;
 				if (argType->kind == TYPE_VOID) {
@@ -921,6 +1001,11 @@ Resolver *resolver_create(Allocator *allocator) {
 			sizeof(StringView), sizeof(Type *),
 			map_stringviewHash, map_stringviewCmp);
 
+	Map *builtinsFn = 
+		map_create(allocator,
+			sizeof(BuiltinFunction), sizeof(BuiltinFunctionCallback),
+			builtinfunctionHash, builtinfunctionCmp);
+
 	String tmpStringBuf;
 	string_init(allocator, &tmpStringBuf, nullptr, 64);
 	
@@ -929,9 +1014,13 @@ Resolver *resolver_create(Allocator *allocator) {
 		.allocator = allocator,
 		.arena = arena,
 		.types = types,
+		.builtinsFn = builtinsFn,
 		.tmpStringBuf = tmpStringBuf
 	};
 
+#define X(sv, argcount, isT, cb) map_insert(resolver->builtinsFn, &(BuiltinFunction){ .name = STRINGVIEW(sv), .argCount = argcount, .typeRelated = isT }, &(BuiltinFunctionCallback){ CONCAT(resolveCallBuiltin, cb) });
+	_BUILTINS_FUNCTION_LIST(X)
+#undef X
 	return resolver;
 }
 
@@ -958,6 +1047,7 @@ void resolver_destroy(Resolver *resolver) {
 	if (!resolver)
 		return ;
 	string_destroy(resolver->tmpStringBuf);
+	map_destroy(resolver->builtinsFn);
 	map_destroy(resolver->types);
 	arena_destroy(resolver->arena);
 	allocator_free(resolver->allocator, resolver);

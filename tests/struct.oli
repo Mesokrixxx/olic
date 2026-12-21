@@ -17,6 +17,8 @@ fn main() {
         y 
     } = struct
 
+    let tmp: typeof(tmp()) = { 1, 2 }
+
     // let struct2: typeof(struct) = {
     //     y: 67,
     //     x: 69

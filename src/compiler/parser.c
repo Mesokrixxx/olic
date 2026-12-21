@@ -65,6 +65,18 @@ static bool isTokenEndOfStatement(TokenKind kind) {
 static Node *handleType(Parser *parser, const Lexer *lexer, const char *filePath);
 static Node *handleExpression(Parser *parser, const Lexer *lexer, const char *filePath);
 
+static bool handleCallArgs(Parser *parser, const Lexer *lexer, Node *dest, const char *filePath) {
+	do {
+		Node *arg = handleExpression(parser, lexer, filePath);
+		if (!arg)
+			return false;	
+		dynlist_pushBack(&dest->call.args, &arg);
+	} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
+	if (!expect(parser, lexer, TOKEN_RPAREN, filePath))
+		return false;
+	return true;
+}
+
 static bool parseRunary(Parser *parser, const Lexer *lexer, Node *dest, const char *filePath) {
 	const Token *tok = consume(parser, lexer);
 
@@ -83,13 +95,7 @@ static bool parseRunary(Parser *parser, const Lexer *lexer, Node *dest, const ch
 			};
 
 			if (peek(parser, lexer) != TOKEN_RPAREN) {
-				do {
-					Node *arg = handleExpression(parser, lexer, filePath);
-					if (!arg)
-						return false;	
-					dynlist_pushBack(&dest->call.args, &arg);
-				} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
-				if (!expect(parser, lexer, TOKEN_RPAREN, filePath))
+				if (!handleCallArgs(parser, lexer, dest, filePath))
 					return false;
 			}
 			else
@@ -384,27 +390,54 @@ static bool handleTypeDirectOrArray(Parser *parser, const Lexer *lexer, Node *ds
 	};
 	dst->token = tok;
 
-	while (peek(parser, lexer) == TOKEN_LBRACKET) {
-		bool isRaw = false;
+	switch (peek(parser, lexer)) {
+		case (TOKEN_LBRACKET):
+			do {
+				bool isRaw = false;
 
-		skip(parser);
-		if (peek(parser, lexer) == TOKEN_STAR) {
+				skip(parser);
+				if (peek(parser, lexer) == TOKEN_STAR) {
+					skip(parser);
+					isRaw = true;
+				}
+				if (!expect(parser, lexer, TOKEN_RBRACKET, filePath))
+					return false;
+				
+				Node *node = 
+					node_create(parser->allocator, NODE_INVALID);
+				*node = *dst;
+				dst->type = (NodeType){
+					.kind = isRaw ? NODETYPE_ARRAY_RAW : NODETYPE_ARRAY,
+					.array = {
+						.elemType = node,
+					}
+				};
+			} while (peek(parser, lexer) == TOKEN_LBRACKET);
+			break ;
+
+		case (TOKEN_LPAREN):
 			skip(parser);
-			isRaw = true;
-		}
-		if (!expect(parser, lexer, TOKEN_RBRACKET, filePath))
-			return false;
-		
-		Node *node = 
-			node_create(parser->allocator, NODE_TYPE);
-		*node = *dst;
-		dst->type = (NodeType){
-			.kind = isRaw ? NODETYPE_ARRAY_RAW : NODETYPE_ARRAY,
-			.array = {
-				.elemType = node,
-			}
-		};
+			Dynlist(Node *) args;
+			dynlist_init(parser->allocator, &args);	
+
+			Node *node = 
+				node_create(parser->allocator, NODE_VAR);
+			node->var = dst->type.name;
+			node->token = dst->token;
+
+			dst->kind = NODE_CALL;
+			dst->call = (NodeCall){
+				.caller = node,
+				.args = args,
+			};
+			if (!handleCallArgs(parser, lexer, dst, filePath))
+				return false;
+			break ;
+
+		default:
+			break ;
 	}
+
 	return true;
 }
 
