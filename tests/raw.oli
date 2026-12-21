@@ -1,8 +1,28 @@
+fn extern malloc(size: u64): u8[*]
 fn extern write(fd: i32, buf: u8[*], n: u64): i64
+fn extern free(ptr: u8[*]): none
+
+fn strlen(str: char[]) {
+	let i: u64 = 0
+
+	loop str[i] {
+		i++
+	}
+	return i
+}
 
 fn main() {
-    let str = "Hello, World\n"
+	let ptr: char[] = slice(malloc(64), 64)
+    let helloWorld = "Hello, World\n"
 
-    write(1, str, str.size())
+	let i: u64 = 0
+	loop i < helloWorld.size() {
+		ptr[i] = helloWorld[i]
+		i++
+	}
+	ptr[helloWorld.size()] = 0
+
+    write(1, ptr, strlen(ptr))
+	free(ptr)
     return 0
 }
