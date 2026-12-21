@@ -172,20 +172,20 @@ void node_dump(const Node *node) {
 		case (NODE_ACCESS):
 			node_dump(node->access.from);
 			switch (node->access.kind) {
-				case (NODEACCESS_ARRAY):
+				case (NODEACCESS_DYN_INDEX):
 					print("[");
-					node_dump(node->access.arrayIndex);
+					node_dump(node->access.dynIndex);
 					print("]");
 					break ;
 
-				case (NODEACCESS_STRUCT):
-					print(".{}", node->access.structMember);
+				case (NODEACCESS_NAME):
+					print(".{}", node->access.name);
 					break ;
 
-				case (NODEACCESS_TUPLE):
+				case (NODEACCESS_FIX_INDEX):
 					print("[{}{}]", 
-						node->access.tuple.fromEnd ? "tupleSize - 1 - " : "",
-						node->access.tuple.index);
+						node->access.fixIndex.fromEnd ? "tupleSize - 1 - " : "",
+						node->access.fixIndex.index);
 					break ;
 
 				default:
@@ -315,6 +315,18 @@ void node_dump(const Node *node) {
 			}
 			break ;
 
+		case (NODE_REST):
+			node_dump(node->rest.from);
+			switch (node->rest.kind) {
+				case (NODEREST_INDEX):
+					print("[{}...{}]", node->rest.indexs.before, node->rest.indexs.after);
+					break ;
+
+				default:
+					unreachable();
+			}
+			break ;
+
 		default:
 			unreachable();
 	}
@@ -395,8 +407,8 @@ void node_destroyInner(Node *node) {
 		case (NODE_ACCESS):
 			node_destroy(node->access.from);
 			switch (node->access.kind) {
-				case (NODEACCESS_ARRAY):
-					node_destroy(node->access.arrayIndex);
+				case (NODEACCESS_DYN_INDEX):
+					node_destroy(node->access.dynIndex);
 					break ;
 
 				default:
@@ -445,6 +457,14 @@ void node_destroyInner(Node *node) {
 					dynlist_destroy(nodevalue.array.values);
 					break ;
 
+				default:
+					break ;
+			}
+			break ;
+
+		case (NODE_REST):
+			node_destroy(node->rest.from);
+			switch (node->rest.kind) {
 				default:
 					break ;
 			}

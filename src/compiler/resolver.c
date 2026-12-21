@@ -439,7 +439,7 @@ static Type *resolveCallMethod(Resolver *resolver, Node *node, ResolverScope *sc
 	if (!fromType)
 		return nullptr;
 
-	StringView accessing = caller->access.structMember;
+	StringView accessing = caller->access.name;
 
 	if (fromType->kind == TYPE_ARRAY && stringview_eq(accessing, STRINGVIEW("size")) && !argCount) {
 		node->kind = NODE_BUILTIN;
@@ -503,24 +503,24 @@ static Type *resolveAccess(Resolver *resolver, Node *node, ResolverScope *scope,
 		return nullptr;
 
 	switch (node->access.kind) {
-		case (NODEACCESS_ARRAY):
+		case (NODEACCESS_DYN_INDEX):
 			if (fromType->kind != TYPE_ARRAY) {
 				resolverError(node, filePath, "accessing non-array value");
 				return nullptr;
 			}
 
-			Type *indexTypeArray = resolveExpression(resolver, node->access.arrayIndex, scope, resolver->primitiveTypes[ANY_U64], filePath);
+			Type *indexTypeArray = resolveExpression(resolver, node->access.dynIndex, scope, resolver->primitiveTypes[ANY_U64], filePath);
 			if (!indexTypeArray)
 				return nullptr;
-			if (!addCastIfNeeded(resolver, &node->access.arrayIndex, indexTypeArray, resolver->primitiveTypes[ANY_U64], filePath))
+			if (!addCastIfNeeded(resolver, &node->access.dynIndex, indexTypeArray, resolver->primitiveTypes[ANY_U64], filePath))
 				return nullptr;
 
 			return fromType->desc.array.elemType;
 
-		case (NODEACCESS_STRUCT):
+		case (NODEACCESS_NAME):
 			switch (fromType->kind) {
 				case (TYPE_STRUCT):
-					Type *memberType = type_structGetMember(fromType, node->access.structMember);
+					Type *memberType = type_structGetMember(fromType, node->access.name);
 					if (!memberType) {
 						resolverError(node, filePath, "no such member in struct");
 						return nullptr;
@@ -532,23 +532,69 @@ static Type *resolveAccess(Resolver *resolver, Node *node, ResolverScope *scope,
 					return nullptr;
 			}
 
-		case (NODEACCESS_TUPLE):
-			if (fromType->kind != TYPE_TUPLE) {
-				resolverError(node, filePath, "tuple access on non tuple type");
+		case (NODEACCESS_FIX_INDEX):
+			switch (fromType->kind) {
+				case (TYPE_TUPLE):
+					u64 tupleSize = dynlist_size(fromType->desc.tuple.elemTypes);
+					if (node->access.fixIndex.fromEnd) {
+						node->access.fixIndex.index = tupleSize - 1 - node->access.fixIndex.index;
+						node->access.fixIndex.fromEnd = false;
+					}
+
+					if (node->access.fixIndex.index >= tupleSize) {
+						resolverError(node, filePath, "tuple index out of range");
+						return nullptr;
+					}
+					return fromType->desc.tuple.elemTypes[node->access.fixIndex.index];
+
+				case (TYPE_ARRAY):
+					return fromType->desc.array.elemType;
+
+				default:
+					resolverError(node, filePath, "fixed access on non indexable value");
+					return nullptr;
+			}
+
+		default:
+			unreachable();
+	}
+}
+
+static Type *resolveRestIndexs(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
+	Type *fromType = resolveExpression(resolver, node->rest.from, scope, nullptr, filePath);
+	if (!fromType)
+		return nullptr;
+	
+	u64 before = node->rest.indexs.before;
+	u64 after = node->rest.indexs.after;
+
+	switch (fromType->kind) {
+		case (TYPE_TUPLE):
+			u64 size = dynlist_size(fromType->desc.tuple.elemTypes);
+
+			if (before + after >= size) {
+				resolverError(node, filePath, "tuple size mismatch");
 				return nullptr;
 			}
 
-			u64 tupleSize = dynlist_size(fromType->desc.tuple.elemTypes);
-			if (node->access.tuple.fromEnd) {
-				node->access.tuple.index = tupleSize - 1 - node->access.tuple.index;
-				node->access.tuple.fromEnd = false;
-			}
+			Type *ret = type_create(allocator(resolver->arena), TYPE_TUPLE);
+			for (u64 i = before; i + after < size; i++)
+				type_tupleAddMember(ret, fromType->desc.tuple.elemTypes[i]);
+			return ret;
 
-			if (node->access.tuple.index >= tupleSize) {
-				resolverError(node, filePath, "tuple index out of range");
-				return nullptr;
-			}
-			return fromType->desc.tuple.elemTypes[node->access.tuple.index];
+		case (TYPE_ARRAY):
+			return type_array(allocator(resolver->arena), fromType->desc.array.elemType);
+
+		default:
+			resolverError(node, filePath, "rest pattern on non-indexable value");
+			return nullptr;
+	}
+}
+
+static Type *resolveRest(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
+	switch (node->rest.kind) {
+		case (NODEREST_INDEX):
+			return resolveRestIndexs(resolver, node, scope, filePath);
 
 		default:
 			unreachable();
@@ -628,6 +674,9 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 		case (NODE_VALUE):
 			return resolveValue(resolver, node, scope, expectedType, filePath);
 
+		case (NODE_REST):
+			return resolveRest(resolver, node, scope, filePath);
+
 		default:
 			unreachable();
 	}
@@ -638,6 +687,28 @@ static Type *resolveExpression(Resolver *resolver, Node *node, ResolverScope *sc
 
 	node->solvedType = type;
 	return type;
+}
+
+static bool resolveLetPatternTuple(Type *letExprType, Node *node, const char *filePath) {
+	switch (letExprType->kind) {
+		case (TYPE_ARRAY):
+			break ;
+
+		case (TYPE_TUPLE):
+			u64 tupleExprSize = dynlist_size(letExprType->desc.tuple.elemTypes);
+			u64 destructurationSize = node->let.pattern.tuple.before + node->let.pattern.tuple.after;
+
+			if (node->let.pattern.tuple.isVariadic ? tupleExprSize < destructurationSize : tupleExprSize != destructurationSize) {
+				resolverError(node, filePath, "tuple size mismatch");
+				return false;
+			}
+			break ;
+
+		default:
+			resolverError(node, filePath, "tuple destructuring on non-indexable value");
+			return false;
+	}
+	return true;
 }
 
 static bool resolveLet(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
@@ -653,18 +724,8 @@ static bool resolveLet(Resolver *resolver, Node *node, ResolverScope *scope, con
 		if (node->let.isPattern) {
 			switch (node->let.pattern.kind) {
 				case (NODELET_PATTERN_TUPLE):
-					if (letExprType->kind != TYPE_TUPLE) {
-						resolverError(node, filePath, "tuple destructuring on non-tuple value");
+					if (!resolveLetPatternTuple(letExprType, node, filePath))
 						return false;
-					}
-
-					u64 tupleExprSize = dynlist_size(letExprType->desc.tuple.elemTypes);
-					u64 destructurationSize = node->let.pattern.tuple.before + node->let.pattern.tuple.after;
-
-					if (node->let.pattern.tuple.isVariadic ? tupleExprSize < destructurationSize : tupleExprSize != destructurationSize) {
-						resolverError(node, filePath, "tuple size mismatch");
-						return false;
-					}
 					break ;
 
 				default:

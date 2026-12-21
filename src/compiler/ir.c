@@ -564,11 +564,11 @@ static u64 structGetMemberIdx(const Type *t, StringView name) {
 
 static LLVMValueRef accessTranslate(IRContext *ctx, const Node *node, IRScope *scope, bool needAddr) {
 	switch (node->access.kind) {
-		case (NODEACCESS_ARRAY):
+		case (NODEACCESS_DYN_INDEX):
 			LLVMTypeRef elemTRef = typeGetStorageRef(ctx, node->solvedType);
 			LLVMValueRef fp = node_translate(ctx, node->access.from, scope, false);
 			LLVMValueRef data = LLVMBuildExtractValue(ctx->builder, fp, 0, "access.data");
-			LLVMValueRef index = node_translate(ctx, node->access.arrayIndex, scope, false);
+			LLVMValueRef index = node_translate(ctx, node->access.dynIndex, scope, false);
 
 			LLVMValueRef elemPtr = LLVMBuildGEP2(ctx->builder, elemTRef, data, &index, 1, "access.ptr");
 			
@@ -576,9 +576,9 @@ static LLVMValueRef accessTranslate(IRContext *ctx, const Node *node, IRScope *s
 				return elemPtr;
 			return LLVMBuildLoad2(ctx->builder, elemTRef, elemPtr, "access.elem");
 
-		case (NODEACCESS_STRUCT):
+		case (NODEACCESS_NAME):
 			Type *structType = node->access.from->solvedType;
-			u64 idx = structGetMemberIdx(structType, node->access.structMember);
+			u64 idx = structGetMemberIdx(structType, node->access.name);
 			LLVMTypeRef structRef = typeGetRef(ctx, structType);
 
 			if (needAddr) {
@@ -591,10 +591,82 @@ static LLVMValueRef accessTranslate(IRContext *ctx, const Node *node, IRScope *s
 				node_translate(ctx, node->access.from, scope, false);
 			return LLVMBuildExtractValue(ctx->builder, base, idx, "field");
 
-		case (NODEACCESS_TUPLE):
-			LLVMValueRef tupleFrom = 
+		case (NODEACCESS_FIX_INDEX):
+			Type *fixIndexType = node->access.from->solvedType;
+			LLVMValueRef fixIndexFrom = 
 				node_translate(ctx, node->access.from, scope, false);
-			return LLVMBuildExtractValue(ctx->builder, tupleFrom, node->access.tuple.index, "tuple.elem");
+			
+			switch (fixIndexType->kind) {
+				case (TYPE_TUPLE):
+					return 
+						LLVMBuildExtractValue(
+							ctx->builder, fixIndexFrom, 
+							node->access.fixIndex.index, "tuple.elem");
+
+				case (TYPE_ARRAY):
+					LLVMTypeRef elemRef = typeGetRef(ctx, fixIndexType->desc.array.elemType);
+					LLVMValueRef data = LLVMBuildExtractValue(ctx->builder, fixIndexFrom, 0, "array.data");
+					LLVMValueRef idx = LLVMConstInt(typeGetPrimitiveRef(ctx, ANY_U64), node->access.fixIndex.index, false);
+
+					if (node->access.fixIndex.fromEnd) {
+						LLVMValueRef len = LLVMBuildExtractValue(ctx->builder, fixIndexFrom, 1, "array.len");
+						idx = LLVMBuildSub(ctx->builder, len, idx, "array.idx");
+						idx = LLVMBuildSub(ctx->builder, idx, LLVMConstInt(typeGetPrimitiveRef(ctx, ANY_U64), 1, false), "array.idx");
+					}
+
+					LLVMValueRef ptr = LLVMBuildInBoundsGEP2(ctx->builder, elemRef, data, &idx, 1, "array.elem");
+					if (needAddr)
+						return ptr;
+					return LLVMBuildLoad2(ctx->builder, elemRef, ptr, "array.load");
+
+				default:
+					unreachable();
+			}
+
+		default:
+			unreachable();
+	}
+}
+
+static LLVMValueRef restIndexTranslate(IRContext *ctx, const Node *node, IRScope *scope) {
+	LLVMValueRef from = node_translate(ctx, node->rest.from, scope, false);
+	Type *fromType = node->rest.from->solvedType;
+
+	u64 before = node->rest.indexs.before;
+	u64 after = node->rest.indexs.after;
+
+	switch (node->solvedType->kind) {
+		case (TYPE_TUPLE):
+			u64 tupleSize = dynlist_size(fromType->desc.tuple.elemTypes);
+			LLVMValueRef tuple = LLVMGetUndef(typeGetRef(ctx, node->solvedType));
+
+			for (u64 i = before; i + after < tupleSize; i++) {
+				LLVMValueRef elem = LLVMBuildExtractValue(ctx->builder, from, i, "rest.elem");
+
+				tuple = LLVMBuildInsertValue(ctx->builder, tuple, elem, i - before, "rest.tmp");
+			}
+			return tuple;
+
+		case (TYPE_ARRAY):
+			LLVMTypeRef elemRef = typeGetRef(ctx, fromType->desc.array.elemType);
+			LLVMValueRef data = LLVMBuildExtractValue(ctx->builder, from, 0, "arr.data");
+			LLVMValueRef len = LLVMBuildExtractValue(ctx->builder, from, 1, "arr.len");
+			
+			LLVMValueRef offset = LLVMConstInt(typeGetPrimitiveRef(ctx, ANY_U64), before, false);
+			LLVMValueRef newData = 	LLVMBuildInBoundsGEP2(ctx->builder, elemRef, data, &offset, 1, "rest.data");
+			LLVMValueRef total = LLVMConstInt(typeGetPrimitiveRef(ctx, ANY_U64), before + after, false);
+			LLVMValueRef newLen = LLVMBuildSub(ctx->builder, len, total, "rest.len");
+			return fatPointerBuild(ctx, node->solvedType, newData, newLen);
+		
+		default:
+			unreachable();
+	}
+}
+
+static LLVMValueRef restTranslate(IRContext *ctx, const Node *node, IRScope *scope) {
+	switch (node->rest.kind) {
+		case (NODEREST_INDEX):
+			return restIndexTranslate(ctx, node, scope);
 
 		default:
 			unreachable();
@@ -738,6 +810,9 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 
 		case (NODE_VALUE):
 			return valueTranslate(ctx, node, scope);
+
+		case (NODE_REST):
+			return restTranslate(ctx, node, scope);
 
 		default:
 			unreachable();

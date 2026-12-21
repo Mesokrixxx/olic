@@ -26,6 +26,7 @@ typedef enum : u8 {
 	NODE_CAST,
 	NODE_VAR,
 	NODE_VALUE,
+	NODE_REST,
 } NodeKind;
 
 typedef struct node Node;
@@ -112,15 +113,15 @@ typedef struct {
 
 typedef struct {
 	enum {
-		NODEACCESS_ARRAY,
-		NODEACCESS_STRUCT,
-		NODEACCESS_TUPLE,
+		NODEACCESS_DYN_INDEX,
+		NODEACCESS_NAME,
+		NODEACCESS_FIX_INDEX,
 	} kind;
 	Node *from;
 	union {
-		Node *arrayIndex;
-		StringView structMember;
-		struct { u64 index; bool fromEnd; } tuple;
+		Node *dynIndex;
+		StringView name;
+		struct { u64 index; bool fromEnd; } fixIndex;
 	};
 } NodeAccess;
 
@@ -168,6 +169,16 @@ typedef struct {
 	};
 } NodeValue;
 
+typedef struct {
+	enum {
+		NODEREST_INDEX,
+	} kind;
+	Node *from;
+	union {
+		struct { u64 before; u64 after; } indexs;
+	};
+} NodeRest;
+
 typedef struct node {
 	Allocator *allocator;
 	NodeKind kind;
@@ -188,6 +199,7 @@ typedef struct node {
 		NodeCast cast;
 		StringView var;
 		NodeValue value;
+		NodeRest rest;
 	};
 	Type *solvedType;
 	const Token *token;

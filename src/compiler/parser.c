@@ -102,12 +102,12 @@ static bool parseRunary(Parser *parser, const Lexer *lexer, Node *dest, const ch
 			*fromLCB = *dest;
 			dest->kind = NODE_ACCESS;
 			dest->access = (NodeAccess){
-				.kind = NODEACCESS_ARRAY,
+				.kind = NODEACCESS_DYN_INDEX,
 				.from = fromLCB,
 			};
 
-			dest->access.arrayIndex = handleExpression(parser, lexer, filePath);
-			if (!dest->access.arrayIndex)
+			dest->access.dynIndex = handleExpression(parser, lexer, filePath);
+			if (!dest->access.dynIndex)
 				return false;
 			if (!expect(parser, lexer, TOKEN_RBRACKET, filePath))
 				return false;
@@ -145,14 +145,14 @@ static bool parseRunary(Parser *parser, const Lexer *lexer, Node *dest, const ch
 			*fromDot = *dest;
 			dest->kind = NODE_ACCESS;
 			dest->access = (NodeAccess){
-				.kind = NODEACCESS_STRUCT,
+				.kind = NODEACCESS_NAME,
 				.from = fromDot,
 			};
 
 			tok = expect(parser, lexer, TOKEN_IDENT, filePath);
 			if (!tok)
 				return false;
-			dest->access.structMember = tok->ident;
+			dest->access.name = tok->ident;
 			break ;
 
 		default:
@@ -630,9 +630,9 @@ static bool handleLetStructMembers(Parser *parser, const Lexer *lexer, Node *blo
 		node->let.expr = node_create(parser->allocator, NODE_ACCESS);
 		node->let.expr->token = node->token;
 		node->let.expr->access = (NodeAccess){
-			.kind = NODEACCESS_STRUCT,
+			.kind = NODEACCESS_NAME,
 			.from = fromVar,
-			.structMember = memberNames[it.idx]
+			.name = memberNames[it.idx]
 		};
 		dynlist_pushBack(&block->block.nodes, &node);
 	}
@@ -652,6 +652,7 @@ static bool handleLetTuple(Parser *parser, const Lexer *lexer, Node *block, cons
 		Node *target;
 		u64 idx;
 		bool afterVariadic;
+		bool isRest;
 	} TmpNode;
 	
 	Dynlist(TmpNode) letNodes;
@@ -673,6 +674,19 @@ static bool handleLetTuple(Parser *parser, const Lexer *lexer, Node *block, cons
 					goto end;
 				}
 				seenVariadic = true;
+				if (peek(parser, lexer) == TOKEN_IDENT) {
+					tok = consume(parser, lexer);
+
+					Node *target = node_create(parser->allocator, NODE_LET);
+					target->token = tok;
+					target->let.name = tok->ident;
+
+					TmpNode restNode = {
+						.target = target,
+						.isRest = true,
+					};
+					dynlist_pushBack(&letNodes, &restNode);
+				}
 				continue ;
 
 			case (TOKEN_WILDCARD):
@@ -782,16 +796,32 @@ static bool handleLetTuple(Parser *parser, const Lexer *lexer, Node *block, cons
 		Node *fromVar = node_create(parser->allocator, NODE_VAR);
 		fromVar->var = storedExpr->let.name;
 
-		node->target->let.expr = node_create(parser->allocator, NODE_ACCESS);
-		node->target->let.expr->token = node->target->token;
-		node->target->let.expr->access = (NodeAccess){
-			.kind = NODEACCESS_TUPLE,
-			.from = fromVar,
-			.tuple = {
-				.index = node->afterVariadic ? totalSlots - 1 - node->idx : node->idx,
-				.fromEnd = node->afterVariadic,
-			}, 
-		};
+		if (node->isRest) {
+			node->target->let.expr = node_create(parser->allocator, NODE_REST);
+			node->target->let.expr->token = node->target->token;
+			node->target->let.expr->rest = (NodeRest){
+				.from = fromVar,
+				.kind = NODEREST_INDEX,
+				.indexs = {
+					.before = before,
+					.after = after,
+				}
+			};
+		}
+
+		else {
+			node->target->let.expr = node_create(parser->allocator, NODE_ACCESS);
+			node->target->let.expr->token = node->target->token;
+			node->target->let.expr->access = (NodeAccess){
+				.kind = NODEACCESS_FIX_INDEX,
+				.from = fromVar,
+				.fixIndex = {
+					.index = node->afterVariadic ? totalSlots - 1 - node->idx : node->idx,
+					.fromEnd = node->afterVariadic,
+				}, 
+			};
+		}
+
 		dynlist_pushBack(&block->block.nodes, &node->target);
 	}
 
