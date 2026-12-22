@@ -143,6 +143,7 @@ bool type_eq(const Type *t1, const Type *t2) {
 			return true;
 
 		case (TYPE_ARRAY):
+		case (TYPE_ARRAY_RAW):
 			return type_eq(t1->desc.array.elemType, t2->desc.array.elemType);
 
 		case (TYPE_STRUCT):
@@ -174,12 +175,25 @@ bool type_eq(const Type *t1, const Type *t2) {
 	}
 }
 
+static bool rawArrayMatchArray(const Type *arrayElemType, const Type *rawArray) {
+	return rawArray->desc.array.elemType == arrayElemType 
+		|| (rawArray->desc.array.elemType->kind == TYPE_PRIMITIVE 
+			&& rawArray->desc.array.elemType->desc.primitive == ANY_U8);
+}
+
 bool type_castable(const Type *t1, const Type *t2) {
 	if (t1->kind == TYPE_PRIMITIVE && t2->kind == TYPE_PRIMITIVE)
 		return primitiveIsNumber(t1) && primitiveIsNumber(t2);
 
-	if (t1->kind == TYPE_ARRAY && t2->kind == TYPE_ARRAY_RAW)
+	if ((t1->kind == TYPE_ARRAY || t1->kind == TYPE_ARRAY_RAW) 
+			&& t2->kind == TYPE_ARRAY_RAW && rawArrayMatchArray(t1->desc.array.elemType, t2)) {	
 		return true;
+	}
+
+	if ((t2->kind == TYPE_ARRAY || t2->kind == TYPE_ARRAY_RAW) 
+			&& t1->kind == TYPE_ARRAY_RAW && rawArrayMatchArray(t2->desc.array.elemType, t1)) {
+		return true;
+	}
 
 	return type_eq(t1, t2);
 }

@@ -6,8 +6,7 @@
 - use ld instead of clang to link 
 - allow auto return type of forward declared function and infer based on body
 - allow includes in a certain way
-- stricter array -> raw 
-- add equivalent to void* as any[*] (maybe u8[*] is already a good equivalent)
+- stricter array -> raw
 - handle tuple and struct assignation without let keyword
 - start looking for match () {} (produce a value != C switch)
 - enums & unions
@@ -26,3 +25,4 @@
 so it can be called as main(char[][])
 - let test = { ...struct } only work if struct is a variable: might need to handle 
 expressions by adding a pre let node
+- main wrapper call malloc, implement alloca builtin to alloc on the stack ? 

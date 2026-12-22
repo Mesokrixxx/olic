@@ -4,6 +4,8 @@
 #include "compiler/general.h"
 #include <string.h>
 
+#define PATH_TO_OLICRT "olib/olicrt.o"
+
 static bool oliToObj(CompileOptions *opt, const char *inPath) {
 	file_pathSet(file, inPath);
 	if (!file_load(file)) {
@@ -21,7 +23,7 @@ static bool oliToObj(CompileOptions *opt, const char *inPath) {
 	log("--- PARSER ---");
 	parser_dump(parser);
 
-	if (!resolver_resolve(resolver, parser, inPath))
+	if (!resolver_resolve(resolver, parser, inPath, opt))
 		return false;
 	log("--- PARSER POST RESOLVE ---");
 	parser_dump(parser);
@@ -73,7 +75,11 @@ static bool compileFile(CompileOptions *opt, const char *inPath) {
 		else
 			string_appendCstr(&progPath, "a.out");
 
-		char *argv[] = { "cc", objPath, "-o", progPath, nullptr };
+		char **argv;
+		if (opt->noEntry)
+			argv = (char *[]){ "cc", objPath, "-o", progPath, nullptr };
+		else
+			argv = (char *[]){ "cc", PATH_TO_OLICRT, objPath, "-o", progPath, nullptr };
 
 		if (!cmd_runCapture(argv, 2, &tmpString)) {
 			const char *error = 

@@ -500,7 +500,10 @@ static LLVMValueRef builtinTranslate(IRContext *ctx, const Node *node, IRScope *
 			return LLVMBuildExtractValue(ctx->builder, array, 1, "len");
 
 		case (BUILTIN_SLICE):
-			LLVMValueRef ptr = node_translate(ctx, node->callBuiltin.slice.ptr, scope, false);
+			LLVMValueRef ptr = 
+				node_translate(ctx, node->callBuiltin.slice.ptr, scope, false);
+			if (node->callBuiltin.slice.ptr->solvedType->kind == TYPE_ARRAY)
+				ptr = LLVMBuildExtractValue(ctx->builder, ptr, 0, "slice.data");
 			LLVMValueRef len = node_translate(ctx, node->callBuiltin.slice.len, scope, false);
 			return fatPointerBuild(ctx, node->solvedType, ptr, len);
 
@@ -536,6 +539,13 @@ static LLVMValueRef castTranslate(IRContext *ctx, const Node *node, IRScope *sco
 	if (srcCast->kind == TYPE_ARRAY && dstCast->kind == TYPE_ARRAY_RAW)
 		return LLVMBuildExtractValue(ctx->builder, castExpr, 0, "raw");
 
+	if (srcCast->kind == TYPE_ARRAY_RAW && dstCast->kind == TYPE_ARRAY) {
+		LLVMValueRef fp = 
+			LLVMBuildInsertValue(ctx->builder, LLVMGetUndef(dstRef), castExpr, 0, "fp");
+		return LLVMBuildInsertValue(ctx->builder, fp, 
+				LLVMConstInt(typeGetPrimitiveRef(ctx, ANY_U64), 0, false), 1, "fp");
+	}
+
 	bool srcIsF = typeIsFloat(srcRef);
 	bool dstIsF = typeIsFloat(dstRef);
 
@@ -561,7 +571,8 @@ static LLVMValueRef accessTranslate(IRContext *ctx, const Node *node, IRScope *s
 		case (NODEACCESS_DYN_INDEX):
 			LLVMTypeRef elemTRef = typeGetStorageRef(ctx, node->solvedType);
 			LLVMValueRef fp = node_translate(ctx, node->access.from, scope, false);
-			LLVMValueRef data = LLVMBuildExtractValue(ctx->builder, fp, 0, "access.data");
+			LLVMValueRef data = node->access.from->solvedType->kind == TYPE_ARRAY_RAW ? fp
+				: LLVMBuildExtractValue(ctx->builder, fp, 0, "access.data");
 			LLVMValueRef index = node_translate(ctx, node->access.dynIndex, scope, false);
 
 			LLVMValueRef elemPtr = LLVMBuildGEP2(ctx->builder, elemTRef, data, &index, 1, "access.ptr");
@@ -864,11 +875,9 @@ void ir_translate(IRContext *ctx, const Parser *parser) {
 	translationBegin(ctx);
 
 	IRScope *mainScope = irscope_create(ctx, nullptr);
-	dynlist_forEach(parser->nodes, it) {
-		const Node *current = *it.elem;
 
-		node_translate(ctx, current, mainScope, false);
-	}
+	dynlist_forEach(parser->nodes, it)
+		node_translate(ctx, *it.elem, mainScope, false);
 }
 
 bool ir_verify(IRContext *ctx) {

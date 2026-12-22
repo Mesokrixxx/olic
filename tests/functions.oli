@@ -1,8 +1,16 @@
 
-fn add(a: f32, b: i8): f64 {
-    return a + b
+fn extern write(fd: i32, buf: u8[*], size: u64): i64
+
+fn writeStr(str: char[]) {
+	write(1, str, str.size())
+	write(1, "\n", 1)
 }
 
-fn main(): i32 {
-    return add(5, 2)
+fn main(args: char[][]) {
+    let i: u64 = 0
+	loop i < args.size() {
+		writeStr(args[i])
+		i++
+	}
+	return 0
 }

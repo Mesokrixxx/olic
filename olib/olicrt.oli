@@ -1,0 +1,29 @@
+fn extern __olic_main(args: char[][]): i32
+
+fn extern malloc(size: u64): u8[*]
+fn extern free(ptr: u8[*]): none
+
+fn strlen(str: char[*]) {
+    let i: u64 = 0
+
+    loop str[i] {
+        i++
+    }
+    return i
+}
+
+fn main(ac: i32, av: char[*][*]): i32 {
+    let mem: char[][*] = malloc(16 * ac) // sizeof(char[])
+    let args: char[][] = slice(mem, ac)
+
+    let i: u64 = 0
+    loop i < ac {
+        args[i] = slice(av[i], strlen(av[i]))
+        i++
+    }
+
+    let ret = __olic_main(args)
+
+    free(mem)
+    return ret
+}

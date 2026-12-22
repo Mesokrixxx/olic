@@ -32,6 +32,11 @@ typedef struct {
 	};
 } BuiltinFunction;
 
+const StringView MAIN_SV = STRINGVIEW("main");
+const StringView MAIN_CHANGEDNAME = STRINGVIEW("__olic_main");
+
+const CompileOptions *compileOptions = nullptr;
+
 static Hash builtinfunctionHash(Map *, const void *ptr) {
 	const BuiltinFunction *fn = ptr;
 
@@ -68,11 +73,12 @@ static bool builtinfunctionCmp(Map *, const void *ptr1, const void *ptr2) {
 	return fn1->argCount == fn2->argCount && stringview_eq(fn1->name, fn2->name);
 }
 
-static void resolverError(const Node *node, const char *filePath, const char *msg) {
-	error("[{}:{}] {}", 
-		filePath, node->token->info.line, msg);
-	token_infoDump(node->token);
-}
+#define resolverError(nodeptr, fpath, fmt, ...) do { \
+		typeof(nodeptr) _nodeptr = (nodeptr); \
+		error("[{}:{}] " fmt, \
+			fpath, _nodeptr->token->info.line __VA_OPT__(,) __VA_ARGS__); \
+		token_infoDump(_nodeptr->token); \
+	} while (0)
 
 static ResolverScope *scopeCreate(Resolver *resolver, ResolverScope *parent) {
 	Map *values = map_create(allocator(resolver->arena),
@@ -102,13 +108,13 @@ static Type *scopeGet(ResolverScope *scope, StringView name, const Node *node, c
 
 	if (type)
 		return type;
-	resolverError(node, filePath, "undefined variable");
+	resolverError(node, filePath, "undefined variable '{}'", name);
 	return nullptr;
 }
 
 static bool scopeAdd(ResolverScope *scope, Node *node, StringView name, Type *type, const char *filePath) {
 	if (map_get(scope->values, &name)) {
-		resolverError(node, filePath, "redefinition of symbol");
+		resolverError(node, filePath, "redefinition of symbol '{}'", name);
 		return false;
 	}
 
@@ -129,7 +135,7 @@ static Type *typeFromNodeType(Resolver *resolver, Node *node, ResolverScope *sco
 			Type **cachedTypePtr = map_get(resolver->types, &nodetype.name);
 			
 			if (!cachedTypePtr) {
-				resolverError(node, filePath, "undefined type name");
+				resolverError(node, filePath, "undefined type name '{}'", nodetype.name);
 				return nullptr;	
 			}
 			return cachedTypePtr ? *cachedTypePtr : nullptr;
@@ -169,7 +175,7 @@ static Type *typeFromNodeType(Resolver *resolver, Node *node, ResolverScope *sco
 				if (!valueType)
 					return nullptr;
 				if (!type_structAddMember(structType, valueType, it.elem->name)) {
-					resolverError(node, filePath, "member already exists");
+					resolverError(node, filePath, "member '{}' in struct already exists", it.elem->name);
 					return nullptr;
 				}
 			}
@@ -212,7 +218,7 @@ static Type *typeFromNode(Resolver *resolver, Node *node, ResolverScope *scope, 
 			
 			BuiltinFunctionCallback *cb = map_get(resolver->builtinsFn, &fn);
 			if (!cb) {
-				resolverError(node->call.caller, filePath, "unknown type-function");
+				resolverError(node->call.caller, filePath, "unknown type-function '{}'", fn.name);
 				return nullptr;
 			}
 			type = (*cb)(resolver, node, scope, nullptr, filePath);
@@ -473,7 +479,7 @@ static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, 
 
 				if (value->memberName.len) {
 					if (map_has(tmpMap, &value->memberName)) {
-						resolverError(value->value, filePath, "redefinition of struct member");
+						resolverError(value->value, filePath, "redefinition of struct member '{}'", value->memberName);
 						return nullptr;
 					}
 
@@ -517,7 +523,8 @@ static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, 
 
 					Type *spreadMemberType = type_structGetMember(spreadType, it.elem->name);
 					if (!spreadMemberType) {
-						resolverError(spreadNode, filePath, "value doesn't posess missing struct's members");
+						resolverError(spreadNode, filePath, "value doesn't posess missing struct's members '{}'", 
+							it.elem->name);
 						return nullptr;
 					}
 
@@ -641,27 +648,18 @@ static Type *resolveCallMethod(Resolver *resolver, Node *node, ResolverScope *sc
 	if (cb)
 		return (*cb)(resolver, node, scope, fromType, filePath);
 
-	resolverError(node, filePath, "no such method associated to value");
+	resolverError(node, filePath, "no such method '{}' associated to value", fn.name);
 	return nullptr;
 }
 
 static Type *resolveCallBuiltinSlice(Resolver *resolver, Node *node, ResolverScope *scope, Type *expectedType, const char *filePath) {
 	Dynlist(Node *) args = node->call.args;
-	
-	Type *elemType = nullptr;
-	if (expectedType) {
-		if (expectedType->kind != TYPE_ARRAY) {
-			resolverError(node, filePath, "slice must output an array");
-			return nullptr;
-		}
-		elemType = expectedType->desc.array.elemType;
-	}
 
 	Type *arg0Type = resolveExpression(resolver, args[0], scope, nullptr, filePath);
 	if (!arg0Type)
 		return nullptr;
-	if (arg0Type->kind != TYPE_ARRAY_RAW) {
-		resolverError(node, filePath, "slice must take raw array as first argument");
+	if (arg0Type->kind != TYPE_ARRAY_RAW && arg0Type->kind != TYPE_ARRAY) {
+		resolverError(node, filePath, "slice must take an array or raw array as first argument");
 		return nullptr;
 	}
 
@@ -670,6 +668,20 @@ static Type *resolveCallBuiltinSlice(Resolver *resolver, Node *node, ResolverSco
 		return nullptr;
 	if (!addCastIfNeeded(resolver, &args[1], arg1Type, resolver->primitiveTypes[ANY_U64], filePath))
 		return nullptr;
+
+	Type *elemType = arg0Type->desc.array.elemType;
+	if (expectedType && !type_isAuto(expectedType)) {
+		if (expectedType->kind != TYPE_ARRAY) {
+			resolverError(node, filePath, "slice must output an array");
+			return nullptr;
+		}
+
+		if (!type_eq(expectedType->desc.array.elemType, elemType)) {
+			resolverError(node, filePath, "slice element type mismatch");
+			return nullptr;
+		}
+		elemType = expectedType->desc.array.elemType;
+	}
 
 	node->kind = NODE_BUILTIN;
 	node->callBuiltin = (NodeBuiltin){
@@ -692,7 +704,7 @@ static Type *resolveCallBuiltinTypeof(Resolver *resolver, Node *node, ResolverSc
 	return type;
 }
 
-static Type *resolveCallBuiltin(Resolver *resolver, Node *node, ResolverScope *scope, Type *expectedType, const char *filePath) {
+static bool resolveCallBuiltin(Resolver *resolver, Node *node, ResolverScope *scope, Type **dest, Type *expectedType, const char *filePath) {
 	BuiltinFunction fn = {
 		.name = node->call.caller->var,
 		.argCount = dynlist_size(node->call.args),
@@ -701,8 +713,10 @@ static Type *resolveCallBuiltin(Resolver *resolver, Node *node, ResolverScope *s
 
 	BuiltinFunctionCallback *cb = map_get(resolver->builtinsFn, &fn);
 	if (!cb)
-		return nullptr;
-	return (*cb)(resolver, node, scope, expectedType, filePath);
+		return true;
+	
+	*dest = (*cb)(resolver, node, scope, expectedType, filePath);
+	return *dest;
 }
 
 static Type *resolveAccess(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
@@ -712,9 +726,14 @@ static Type *resolveAccess(Resolver *resolver, Node *node, ResolverScope *scope,
 
 	switch (node->access.kind) {
 		case (NODEACCESS_DYN_INDEX):
-			if (fromType->kind != TYPE_ARRAY) {
-				resolverError(node, filePath, "accessing non-array value");
-				return nullptr;
+			switch (fromType->kind) {
+				case (TYPE_ARRAY):
+				case (TYPE_ARRAY_RAW):
+					break ;
+
+				default:
+					resolverError(node, filePath, "accessing non-array value");
+					return nullptr;
 			}
 
 			Type *indexTypeArray = resolveExpression(resolver, node->access.dynIndex, scope, resolver->primitiveTypes[ANY_U64], filePath);
@@ -730,7 +749,7 @@ static Type *resolveAccess(Resolver *resolver, Node *node, ResolverScope *scope,
 				case (TYPE_STRUCT):
 					Type *memberType = type_structGetMember(fromType, node->access.name);
 					if (!memberType) {
-						resolverError(node, filePath, "no such member in struct");
+						resolverError(node, filePath, "no such member in struct '{}'", node->access.name);
 						return nullptr;
 					}
 					return memberType;
@@ -846,9 +865,11 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 					break ;
 
 				case (NODE_VAR):
-					Type *builtinFnType = resolveCallBuiltin(resolver, node, scope, expectedType, filePath);
+					Type *builtinFnType = nullptr;
+					if (!resolveCallBuiltin(resolver, node, scope, &builtinFnType, expectedType, filePath))
+						return nullptr;
 					if (!builtinFnType)
-						break;
+						break ;
 					return builtinFnType;
 
 				default:
@@ -906,6 +927,8 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 			return castType;
 
 		case (NODE_VAR):
+			if (!compileOptions->noEntry && stringview_eq(node->var, MAIN_SV))
+				node->var = MAIN_CHANGEDNAME;
 			return scopeGet(scope, node->var, node, filePath);
 
 		case (NODE_VALUE):
@@ -1000,7 +1023,9 @@ static bool resolveLet(Resolver *resolver, Node *node, ResolverScope *scope, con
 static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scope, Type *expectedReturnType, const char *filePath) {
 	switch (node->kind) {
 		case (NODE_FN):
-			const bool fnIsMain = stringview_eq(node->fn.name, STRINGVIEW("main"));
+			const bool fnIsMain = stringview_eq(node->fn.name, MAIN_SV);
+			if (!compileOptions->noEntry && fnIsMain)
+				node->fn.name = MAIN_CHANGEDNAME;
 
 			Type *fnRetType = typeFromNode(resolver, node->fn.returnType, scope, filePath);
 			if (!fnRetType)
@@ -1041,6 +1066,8 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 			if (node->fn.block) {
 				if (!resolveStatement(resolver, node->fn.block, argScope, fnRetType, filePath))
 					return false;
+				if (type_isAuto(fnRetType))
+					fnRetType->kind = TYPE_VOID;
 			}
 			else if (type_isAuto(fnRetType)) {
 				resolverError(node, filePath, "canno't infer function return type");
@@ -1171,13 +1198,16 @@ Resolver *resolver_create(Allocator *allocator) {
 	return resolver;
 }
 
-bool resolver_resolve(Resolver *resolver, Parser *parser, const char *filePath) {
+bool resolver_resolve(Resolver *resolver, Parser *parser, const char *filePath, const CompileOptions *opt) {
 	arena_clear(resolver->arena);
 	typesInit(resolver);
 
 	ResolverScope *mainScope = scopeCreate(resolver, nullptr);
 	bool ret = true;
 
+	compileOptions = opt;
+
+	Node *realMain = nullptr;
 	dynlist_forEach(parser->nodes, it) {
 		Node *current = *it.elem;
 
@@ -1186,7 +1216,8 @@ bool resolver_resolve(Resolver *resolver, Parser *parser, const char *filePath) 
 			break ;
 		}
 	}
-
+	if (realMain)
+		dynlist_pushBack(&parser->nodes, &realMain);
 	return ret;
 }
 

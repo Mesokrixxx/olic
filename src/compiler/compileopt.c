@@ -6,7 +6,8 @@
 	X("-o", out) \
 	X("-c", isObj) \
 	X("-release", isRelease) \
-	X("-debug", isDebug)
+	X("-debug", isDebug) \
+	X("-no-entry", noEntry)
 
 typedef u8 (*OptionCallback)(CompileOptions *, const char **);
 
@@ -33,6 +34,11 @@ static u8 isReleaseOption(CompileOptions *dest, const char **) {
 
 static u8 isDebugOption(CompileOptions *dest, const char **) {
 	dest->mode = COMPILE_DEBUG;
+	return 1;
+}
+
+static u8 noEntryOption(CompileOptions *dest, const char **) {
+	dest->noEntry = true;
 	return 1;
 }
 

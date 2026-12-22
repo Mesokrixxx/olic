@@ -11,6 +11,7 @@ typedef enum : u8 {
 typedef struct {
 	const char *outPath;
 	bool emitObj;
+	bool noEntry;
 	CompileMode mode;
 } CompileOptions;
 
