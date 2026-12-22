@@ -440,7 +440,7 @@ static LLVMValueRef valueArrayTranslate(IRContext *ctx, const Node *node, IRScop
 	Type *arrType = node->solvedType;
 	Type *elemType = arrType->desc.array.elemType;
 	
-	LLVMTypeRef elemTRef = typeGetRef(ctx, elemType);
+	LLVMTypeRef elemTRef = typeGetStorageRef(ctx, elemType);
 
 	LLVMValueRef size = LLVMConstInt(typeGetPrimitiveRef(ctx, ANY_U64), valuesCount, false);
 	LLVMValueRef alloca = LLVMBuildArrayAlloca(ctx->allocaBuilder, elemTRef, size, "arr");

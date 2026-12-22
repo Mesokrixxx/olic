@@ -4,9 +4,17 @@
 #include "shic/error/error.h"
 #include <ctype.h>
 
+typedef enum : u8 {
+	BUILTINFN_FN,
+	BUILTINFN_TYPE,
+	BUILTINFN_METHOD,
+} BuiltinFunctionKind;
+
 #define _BUILTINS_FUNCTION_LIST(X) \
-	X("slice", 2, false, Slice) \
-	X("typeof", 1, true, Typeof)
+	X("slice", 2, BUILTINFN_FN, Slice) \
+	X("typeof", 1, BUILTINFN_TYPE, Typeof)
+#define _BUILTINS_METHOD_LIST(X) \
+	X("size", 0, TYPE_ARRAY, Size)
 
 typedef struct resolverScope {
 	struct resolverScope *parent;
@@ -18,7 +26,10 @@ typedef Type *(*BuiltinFunctionCallback)(Resolver *, Node *, ResolverScope *, Ty
 typedef struct {
 	StringView name;
 	u64 argCount;
-	bool typeRelated;
+	BuiltinFunctionKind kind;
+	union {
+		struct { TypeKind fromTarget; } method;
+	};
 } BuiltinFunction;
 
 static Hash builtinfunctionHash(Map *, const void *ptr) {
@@ -27,14 +38,34 @@ static Hash builtinfunctionHash(Map *, const void *ptr) {
 	Hash hash = 
 		hash_add_sv(0xdeadbeef, fn->name);
 	hash = hash_add_u64(hash, fn->argCount);
-	return hash_add_bool(hash, fn->typeRelated);
+	hash = hash_add_u8(hash, fn->kind);
+	switch (fn->kind) {
+		case (BUILTINFN_METHOD):
+			hash = hash_add_u8(hash, fn->method.fromTarget);
+			break ;
+		
+		default:
+			break ;
+	}
+	return hash;
 }
 
 static bool builtinfunctionCmp(Map *, const void *ptr1, const void *ptr2) {
 	const BuiltinFunction *fn1 = ptr1;
 	const BuiltinFunction *fn2 = ptr2;
 
-	return fn1->argCount == fn2->argCount && fn1->typeRelated && stringview_eq(fn1->name, fn2->name);
+	if (fn1->kind != fn2->kind)
+		return false;
+	switch (fn1->kind) {
+		case (BUILTINFN_METHOD):
+			if (fn1->method.fromTarget != fn2->method.fromTarget)
+				return false;
+			break ;
+
+		default:
+			break ;
+	}
+	return fn1->argCount == fn2->argCount && stringview_eq(fn1->name, fn2->name);
 }
 
 static void resolverError(const Node *node, const char *filePath, const char *msg) {
@@ -176,7 +207,7 @@ static Type *typeFromNode(Resolver *resolver, Node *node, ResolverScope *scope, 
 			BuiltinFunction fn = {
 				.name = node->call.caller->var,
 				.argCount = dynlist_size(node->call.args),
-				.typeRelated = true,
+				.kind = BUILTINFN_TYPE,
 			};
 			
 			BuiltinFunctionCallback *cb = map_get(resolver->builtinsFn, &fn);
@@ -479,12 +510,28 @@ static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, 
 	}
 }
 
-static Type *resolveCallMethod(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
-	if (node->access.kind != NODEACCESS_NAME) {
-		resolverError(node, filePath, "method should be accessed by name");
-		unreachable(); // TODO shouldn't be allowed
+static Type *resolveCallBuiltinSize(Resolver *resolver, Node *node, ResolverScope *, Type *fromType, const char *) {
+	Node *array = node->call.caller->access.from;
+
+	if (fromType->desc.array.isSized) {
+		node->kind = NODE_VALUE;
+		node->value = (NodeValue){
+			.kind = NODEVALUE_DIRECT,
+			.direct = any(fromType->desc.array.size),
+		};
 	}
-	
+
+	else {
+		node->kind = NODE_BUILTIN;
+		node->callBuiltin = (NodeBuiltin){
+			.kind = BUILTIN_ARRAY_SIZE,
+			.array = array
+		};
+	}
+	return resolver->primitiveTypes[ANY_U64];
+}
+
+static Type *resolveCallMethod(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
 	Node *caller = node->call.caller;
 	u64 argCount = dynlist_size(node->call.args);
 	
@@ -495,16 +542,20 @@ static Type *resolveCallMethod(Resolver *resolver, Node *node, ResolverScope *sc
 
 	StringView accessing = caller->access.name;
 
-	if (fromType->kind == TYPE_ARRAY && stringview_eq(accessing, STRINGVIEW("size")) && !argCount) {
-		node->kind = NODE_BUILTIN;
-		node->callBuiltin = (NodeBuiltin){
-			.kind = BUILTIN_ARRAY_SIZE,
-			.array = from
-		};
-		return resolver->primitiveTypes[ANY_U64];
-	}
+	BuiltinFunction fn = {
+		.name = accessing,
+		.argCount = argCount,
+		.kind = BUILTINFN_METHOD,
+		.method = {
+			.fromTarget = fromType->kind,
+		}
+	};
 
-	resolverError(node, filePath, "no associated method to type");
+	BuiltinFunctionCallback *cb = map_get(resolver->builtinsFn, &fn);
+	if (cb)
+		return (*cb)(resolver, node, scope, fromType, filePath);
+
+	resolverError(node, filePath, "no such method associated to value");
 	return nullptr;
 }
 
@@ -559,7 +610,7 @@ static Type *resolveCallBuiltin(Resolver *resolver, Node *node, ResolverScope *s
 	BuiltinFunction fn = {
 		.name = node->call.caller->var,
 		.argCount = dynlist_size(node->call.args),
-		.typeRelated = false,
+		.kind = BUILTINFN_FN,
 	};
 
 	BuiltinFunctionCallback *cb = map_get(resolver->builtinsFn, &fn);
@@ -699,7 +750,14 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 		case (NODE_CALL):
 			switch (node->call.caller->kind) {
 				case (NODE_ACCESS):
-					return resolveCallMethod(resolver, node, scope, filePath);
+					switch (node->call.caller->access.kind) {
+						case (NODEACCESS_NAME):				
+							return resolveCallMethod(resolver, node, scope, filePath);
+
+						default:
+							break ;	
+					}
+					break ;
 
 				case (NODE_VAR):
 					Type *builtinFnType = resolveCallBuiltin(resolver, node, scope, expectedType, filePath);
@@ -1018,8 +1076,11 @@ Resolver *resolver_create(Allocator *allocator) {
 		.tmpStringBuf = tmpStringBuf
 	};
 
-#define X(sv, argcount, isT, cb) map_insert(resolver->builtinsFn, &(BuiltinFunction){ .name = STRINGVIEW(sv), .argCount = argcount, .typeRelated = isT }, &(BuiltinFunctionCallback){ CONCAT(resolveCallBuiltin, cb) });
+#define X(sv, argcount, type, cb) map_insert(resolver->builtinsFn, &(BuiltinFunction){ .name = STRINGVIEW(sv), .argCount = argcount, .kind = type }, &(BuiltinFunctionCallback){ CONCAT(resolveCallBuiltin, cb) });
 	_BUILTINS_FUNCTION_LIST(X)
+#undef X
+#define X(sv, argcount, methodT, cb) map_insert(resolver->builtinsFn, &(BuiltinFunction){ .name = STRINGVIEW(sv), .argCount = argcount, .kind = BUILTINFN_METHOD, .method = { .fromTarget = methodT } }, &(BuiltinFunctionCallback){ CONCAT(resolveCallBuiltin, cb) });
+	_BUILTINS_METHOD_LIST(X)
 #undef X
 	return resolver;
 }
