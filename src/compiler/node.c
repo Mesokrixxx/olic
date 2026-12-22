@@ -293,7 +293,9 @@ void node_dump(const Node *node) {
 				case (NODEVALUE_STRUCT):
 					print("{ ");
 					dynlist_forEach(node->value.strct.values, it) {
-						node_dump(*it.elem);
+						if (it.elem->memberName.len)
+							print("{}: ", it.elem->memberName);
+						node_dump(it.elem->value);
 						if (it.idx + 1 != it.end)
 							print(", ");
 					}
@@ -455,6 +457,18 @@ void node_destroyInner(Node *node) {
 					dynlist_forEach(nodevalue.array.values, it)
 						node_destroy(*it.elem);
 					dynlist_destroy(nodevalue.array.values);
+					break ;
+
+				case (NODEVALUE_STRUCT):
+					dynlist_forEach(nodevalue.strct.values, it)
+						node_destroy(it.elem->value);
+					dynlist_destroy(nodevalue.strct.values);
+					break ;
+
+				case (NODEVALUE_TUPLE):
+					dynlist_forEach(nodevalue.tuple.values, it)
+						node_destroy(*it.elem);
+					dynlist_destroy(nodevalue.tuple.values);
 					break ;
 
 				default:

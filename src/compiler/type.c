@@ -88,6 +88,14 @@ Type *type_structGetMember(const Type *t, StringView name) {
 	return nullptr;
 }
 
+u64 type_structGetMemberIdx(const Type *t, StringView name) {
+	dynlist_forEach(t->desc.strct.members, it) {
+		if (stringview_eq(it.elem->name, name))
+			return it.idx;
+	}
+	return TYPE_STRUCTMEMBER_IDX_INVALID;
+}
+
 void type_tupleAddMember(Type *dest, const Type *t) {
 	dynlist_pushBack(&dest->desc.tuple.elemTypes, &t);
 }

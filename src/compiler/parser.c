@@ -168,6 +168,49 @@ static bool parseRunary(Parser *parser, const Lexer *lexer, Node *dest, const ch
 	return true;
 }
 
+static bool parseStructValue(Parser *parser, const Lexer *lexer, const char *filePath, Node *dest) {
+	Dynlist(NodeValueStructValue) strctValues;
+	dynlist_init(parser->allocator, &strctValues);
+
+	dest->kind = NODE_VALUE;
+	dest->value = (NodeValue){
+		.kind = NODEVALUE_STRUCT,
+		.strct = {
+			.values = strctValues,
+		}
+	};
+
+	if (peek(parser, lexer) != TOKEN_RCBRACKET) {
+		bool namedValues = false;
+
+		do {
+			NodeValueStructValue value = { 0 };
+			
+			skipNewlines(parser, lexer);
+			if (peek(parser, lexer) == TOKEN_IDENT &&
+					lexer->tokens[parser->idx + 1].kind == TOKEN_COLON) {
+				value.memberName = consume(parser, lexer)->ident;
+				skip(parser);
+				namedValues = true;
+			}
+			else if (namedValues) {
+				parserError(consume(parser, lexer), filePath, "can't mix named members and positional members for struct value");
+				return false;
+			}
+			value.value = handleExpression(parser, lexer, filePath);
+			if (!value.value)
+				return false;
+			dynlist_pushBack(&dest->value.strct.values, &value);
+		} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
+		skipNewlines(parser, lexer);
+		if (!expect(parser, lexer, TOKEN_RCBRACKET, filePath))
+			return false;
+	}
+	else
+		skip(parser);
+	return true;
+}
+
 static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath, Node *dest, u8 minBp) {
 	const Token *tok = consume(parser, lexer);
 
@@ -252,33 +295,10 @@ static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath,
 			break ;
 
 		case (TOKEN_LCBRACKET):
-			Dynlist(Node *) strctValues;
-			dynlist_init(parser->allocator, &strctValues);
-
-			lnode.kind = NODE_VALUE;
-			lnode.value = (NodeValue){
-				.kind = NODEVALUE_STRUCT,
-				.strct = {
-					.values = strctValues,
-				}
-			};
-
-			if (peek(parser, lexer) != TOKEN_RCBRACKET) {
-				do {
-					Node *value = handleExpression(parser, lexer, filePath);
-					if (!value) {
-						node_destroyInner(&lnode);
-						return false;
-					}
-					dynlist_pushBack(&lnode.value.strct.values, &value);
-				} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
-				if (!expect(parser, lexer, TOKEN_RCBRACKET, filePath)) {
-					node_destroyInner(&lnode);
-					return false;
-				}
+			if (!parseStructValue(parser, lexer, filePath, &lnode)) {
+				node_destroyInner(&lnode);
+				return false;
 			}
-			else
-				skip(parser);
 			break ;
 
 		default:

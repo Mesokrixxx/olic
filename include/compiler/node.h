@@ -155,6 +155,12 @@ typedef struct {
 } NodeCast;
 
 typedef struct {
+	Node *value;
+	StringView memberName;
+	u64 memberIdx;
+} NodeValueStructValue;
+
+typedef struct {
 	enum {
 		NODEVALUE_DIRECT,
 		NODEVALUE_ARRAY,
@@ -164,7 +170,7 @@ typedef struct {
 	union {
 		Any direct;
 		struct { Dynlist(Node *) values; } array;
-		struct { Dynlist(Node *) values; } strct;
+		struct { Dynlist(NodeValueStructValue) values; } strct;
 		struct { Dynlist(Node *) values; } tuple;
 	};
 } NodeValue;

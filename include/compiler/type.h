@@ -3,6 +3,8 @@
 #include "shic/types/any.h"
 #include "shic/container/dynlist.h"
 
+#define TYPE_STRUCTMEMBER_IDX_INVALID (UINT64_MAX)
+
 #define _TYPE_PRIMITIVE_LIST(X) \
 	X("i8", ANY_I8) \
 	X("i16", ANY_I16) \
@@ -56,6 +58,7 @@ Type *type_array(Allocator *allocator, Type *elemType, bool isSized, u64 size);
 Type *type_arrayRaw(Allocator *allocator, Type *elemType);
 bool type_structAddMember(Type *dest, Type *member, StringView name);
 Type *type_structGetMember(const Type *t, StringView name);
+u64 type_structGetMemberIdx(const Type *t, StringView name);
 void type_tupleAddMember(Type *dest, const Type *t);
 bool type_eq(const Type *t1, const Type *t2);
 bool type_isAuto(const Type *t);

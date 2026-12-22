@@ -469,9 +469,10 @@ static LLVMValueRef valueTranslate(IRContext *ctx, const Node *node, IRScope *sc
 			LLVMValueRef strctValue = LLVMGetUndef(strct);
 
 			dynlist_forEach(node->value.strct.values, it) {
-				LLVMValueRef value = node_translate(ctx, *it.elem, scope, false);
+				NodeValueStructValue *structValue = it.elem;
+				LLVMValueRef value = node_translate(ctx, structValue->value, scope, false);
 
-				strctValue = LLVMBuildInsertValue(ctx->builder, strctValue, value, it.idx, "struct.tmp");
+				strctValue = LLVMBuildInsertValue(ctx->builder, strctValue, value, structValue->memberIdx, "struct.tmp");
 			}
 			return strctValue;
 
@@ -554,14 +555,6 @@ static LLVMValueRef castTranslate(IRContext *ctx, const Node *node, IRScope *sco
 		: LLVMBuildFPToUI(ctx->builder, castExpr, dstRef, "decimal-uint-cast");
 }
 
-static u64 structGetMemberIdx(const Type *t, StringView name) {
-	dynlist_forEach(t->desc.strct.members, it) {
-		if (stringview_eq(it.elem->name, name))
-			return it.idx;
-	}
-	unreachable();
-}
-
 static LLVMValueRef accessTranslate(IRContext *ctx, const Node *node, IRScope *scope, bool needAddr) {
 	switch (node->access.kind) {
 		case (NODEACCESS_DYN_INDEX):
@@ -578,7 +571,7 @@ static LLVMValueRef accessTranslate(IRContext *ctx, const Node *node, IRScope *s
 
 		case (NODEACCESS_NAME):
 			Type *structType = node->access.from->solvedType;
-			u64 idx = structGetMemberIdx(structType, node->access.name);
+			u64 idx = type_structGetMemberIdx(structType, node->access.name);
 			LLVMTypeRef structRef = typeGetRef(ctx, structType);
 
 			if (needAddr) {

@@ -8,7 +8,7 @@
 - allow includes in a certain way
 - stricter array -> raw 
 - add equivalent to void* as any[*] (maybe u8[*] is already a good equivalent)
-- handle all cases in tuples.oli
+- handle tuple and struct assignation without let keyword
 - start looking for match () {} (produce a value != C switch)
 - enums & unions
 - object
@@ -22,3 +22,5 @@
 - runtime check with traps on array indexation with runtime defined size
 - constexpr / consteval equivalent
 - typeof(char[] or i32 or any type) isn't supported
+- add global main(i32, char[*][*]) to every program and rename main's user by something else 
+so it can be called as main(char[][])

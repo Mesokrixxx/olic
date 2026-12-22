@@ -440,22 +440,46 @@ static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, 
 			}
 
 			if (dynlist_size(expectedType->desc.strct.members) != dynlist_size(node->value.strct.values)) {
-				resolverError(node, filePath, "structure member count mismatch");
+				resolverError(node, filePath, "structure value size mismatch");
 				return nullptr;
 			}
 
+			Map *tmpMap = 
+				map_create(
+					allocator(resolver->arena), 
+					sizeof(StringView), 0,
+					map_stringviewHash, map_stringviewCmp);
+
 			dynlist_forEach(node->value.strct.values, it) {
-				Type *expectedValueType = expectedType->desc.strct.members[it.idx].type;
+				NodeValueStructValue *value = it.elem;
+				if (value->memberName.len) {
+					if (map_has(tmpMap, &value->memberName)) {
+						resolverError(value->value, filePath, "redefinition of struct member");
+						return nullptr;
+					}
+
+					value->memberIdx = type_structGetMemberIdx(expectedType, value->memberName);
+					if (value->memberIdx == TYPE_STRUCTMEMBER_IDX_INVALID) {
+						resolverError(value->value, filePath, "no such member in struct");
+						return nullptr;
+					}
+
+					map_insert(tmpMap, &value->memberName, nullptr);
+				}
+				else
+					value->memberIdx = it.idx;
+				
+				Type *expectedValueType = expectedType->desc.strct.members[value->memberIdx].type;
 				Type *valueType = 
 					resolveExpression(
-						resolver, *it.elem, scope,
+						resolver, value->value, scope,
 						type_isAuto(expectedValueType) ? nullptr : expectedValueType, 
 						filePath);
 				if (!valueType)
 					return nullptr;
 
 				if (!type_isAuto(expectedValueType)) {
-					if (!addCastIfNeeded(resolver, it.elem, valueType, expectedValueType, filePath))
+					if (!addCastIfNeeded(resolver, &value->value, valueType, expectedValueType, filePath))
 						return nullptr;
 				}
 				else
