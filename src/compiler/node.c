@@ -295,6 +295,8 @@ void node_dump(const Node *node) {
 					dynlist_forEach(node->value.strct.values, it) {
 						if (it.elem->memberName.len)
 							print("{}: ", it.elem->memberName);
+						else if (it.elem->isSpread)
+							print("...");
 						node_dump(it.elem->value);
 						if (it.idx + 1 != it.end)
 							print(", ");

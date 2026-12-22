@@ -24,12 +24,15 @@ fn main() {
         x: 69
     }
 
-    // let struct3: typeof(struct2) = {
-    //     y: 100,
-    //     ...struct2
-    // }
+	let test: { x, y } = {
+		4, 5
+	}
 
-    // { x } = struct3
+    let struct3: { x, y } = {
+        ...test,
+    }
+
+    // { testX } = struct3
 
     return 0
 }

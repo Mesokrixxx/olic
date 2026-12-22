@@ -24,3 +24,5 @@
 - typeof(char[] or i32 or any type) isn't supported
 - add global main(i32, char[*][*]) to every program and rename main's user by something else 
 so it can be called as main(char[][])
+- let test = { ...struct } only work if struct is a variable: might need to handle 
+expressions by adding a pre let node

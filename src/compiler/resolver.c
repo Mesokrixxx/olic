@@ -439,7 +439,9 @@ static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, 
 				return nullptr;
 			}
 
-			if (dynlist_size(expectedType->desc.strct.members) != dynlist_size(node->value.strct.values)) {
+			auto st = node->value.strct;
+			if (st.hasSpread ? dynlist_size(expectedType->desc.strct.members) < dynlist_size(st.values)
+					: dynlist_size(expectedType->desc.strct.members) != dynlist_size(st.values)) {
 				resolverError(node, filePath, "structure value size mismatch");
 				return nullptr;
 			}
@@ -450,8 +452,25 @@ static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, 
 					sizeof(StringView), 0,
 					map_stringviewHash, map_stringviewCmp);
 
+			Node *spreadNode = nullptr;
+			Type *spreadType = nullptr;
+			u64 spreadNodeIndex = 0;
 			dynlist_forEach(node->value.strct.values, it) {
 				NodeValueStructValue *value = it.elem;
+
+				if (value->isSpread) {
+					spreadNode = value->value;
+					spreadType = resolveExpression(resolver, spreadNode, scope, expectedType, filePath);
+					spreadNodeIndex = it.idx;
+					if (!spreadType)
+						return nullptr;
+					if (spreadType->kind != TYPE_STRUCT) {
+						resolverError(spreadNode, filePath, "spreading non accessable type");
+						return nullptr;
+					}
+					continue ;
+				}
+
 				if (value->memberName.len) {
 					if (map_has(tmpMap, &value->memberName)) {
 						resolverError(value->value, filePath, "redefinition of struct member");
@@ -484,6 +503,49 @@ static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, 
 				}
 				else
 					*expectedValueType = *valueType;
+			}
+
+			if (spreadType) {
+				if (spreadNode->kind != NODE_VAR) {
+					resolverError(spreadNode, filePath, "spread expression must be a variable");
+					return nullptr;
+				}
+
+				dynlist_forEach(expectedType->desc.strct.members, it) {
+					if (map_has(tmpMap, &it.elem->name))
+						continue ;
+
+					Type *spreadMemberType = type_structGetMember(spreadType, it.elem->name);
+					if (!spreadMemberType) {
+						resolverError(spreadNode, filePath, "value doesn't posess missing struct's members");
+						return nullptr;
+					}
+
+					Node *fromVar = node_create(resolver->allocator, NODE_VAR);
+					fromVar->token = spreadNode->token;
+					fromVar->var = spreadNode->var;
+					fromVar->solvedType = spreadType;
+
+					Node *access = node_create(resolver->allocator, NODE_ACCESS);
+					access->token = spreadNode->token;
+					access->access = (NodeAccess){
+						.kind = NODEACCESS_NAME,
+						.from = fromVar,
+						.name = it.elem->name,
+					};
+					if (type_isAuto(it.elem->type))
+						*it.elem->type = *spreadMemberType;
+					access->solvedType = it.elem->type;
+
+					NodeValueStructValue generated = {
+						.value = access,
+						.memberName = it.elem->name,
+						.memberIdx = it.idx,
+						.isSpread = false,
+					};
+					dynlist_pushBack(&node->value.strct.values, &generated);
+				}
+				dynlist_remove(node->value.strct.values, spreadNodeIndex);
 			}
 			return expectedType;
 

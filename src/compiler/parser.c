@@ -187,15 +187,47 @@ static bool parseStructValue(Parser *parser, const Lexer *lexer, const char *fil
 			NodeValueStructValue value = { 0 };
 			
 			skipNewlines(parser, lexer);
-			if (peek(parser, lexer) == TOKEN_IDENT &&
-					lexer->tokens[parser->idx + 1].kind == TOKEN_COLON) {
-				value.memberName = consume(parser, lexer)->ident;
-				skip(parser);
-				namedValues = true;
-			}
-			else if (namedValues) {
-				parserError(consume(parser, lexer), filePath, "can't mix named members and positional members for struct value");
-				return false;
+			switch (peek(parser, lexer)) {
+				case (TOKEN_IDENT):	
+					if (lexer->tokens[parser->idx + 1].kind != TOKEN_COLON)
+						goto deflt;	
+				
+					if (!namedValues && dynlist_size(dest->value.strct.values)) {
+						parserError(consume(parser, lexer), filePath, "can't mix named members and positional members for struct value");
+						return false;
+					}					
+					value.memberName = consume(parser, lexer)->ident;
+					skip(parser);
+					namedValues = true;
+					break ;
+
+				case (TOKEN_VARIADIC):
+					if (!namedValues && dynlist_size(dest->value.strct.values)) {
+						parserError(consume(parser, lexer), filePath, "can't mix named members and positional members for struct value");
+						return false;
+					}
+
+					if (dest->value.strct.hasSpread) {
+						parserError(consume(parser, lexer), filePath, "... is only allowed once in struct value");
+						return false;
+					}
+
+					skip(parser);
+					namedValues = true;
+					value.isSpread = true;
+					dest->value.strct.hasSpread = true;
+					break ;
+
+				case (TOKEN_RCBRACKET):
+					goto closed;
+
+				default:
+deflt:;
+					if (namedValues) {
+						parserError(consume(parser, lexer), filePath, "can't mix named members and positional members for struct value");
+						return false;
+					}		
+					break ;
 			}
 			value.value = handleExpression(parser, lexer, filePath);
 			if (!value.value)
@@ -203,6 +235,7 @@ static bool parseStructValue(Parser *parser, const Lexer *lexer, const char *fil
 			dynlist_pushBack(&dest->value.strct.values, &value);
 		} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
 		skipNewlines(parser, lexer);
+closed:;
 		if (!expect(parser, lexer, TOKEN_RCBRACKET, filePath))
 			return false;
 	}
@@ -517,6 +550,8 @@ static bool handleTypeStruct(Parser *parser, const Lexer *lexer, Node *dst, cons
 		NodeTypeStructMember member = { 0 };
 		
 		const Token *tok = consume(parser, lexer);
+		if (tok->kind == TOKEN_RCBRACKET)
+			goto closed;
 		if (tok->kind != TOKEN_IDENT)
 			return false;
 		member.name = tok->ident;
@@ -532,6 +567,7 @@ static bool handleTypeStruct(Parser *parser, const Lexer *lexer, Node *dst, cons
 	} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
 	
 	skipNewlines(parser, lexer);
+closed:;
 	if (!expect(parser, lexer, TOKEN_RCBRACKET, filePath))
 		return false;
 

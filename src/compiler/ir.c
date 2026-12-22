@@ -470,8 +470,9 @@ static LLVMValueRef valueTranslate(IRContext *ctx, const Node *node, IRScope *sc
 
 			dynlist_forEach(node->value.strct.values, it) {
 				NodeValueStructValue *structValue = it.elem;
-				LLVMValueRef value = node_translate(ctx, structValue->value, scope, false);
 
+				LLVMValueRef value = 
+					node_translate(ctx, structValue->value, scope, false);
 				strctValue = LLVMBuildInsertValue(ctx->builder, strctValue, value, structValue->memberIdx, "struct.tmp");
 			}
 			return strctValue;

@@ -158,6 +158,7 @@ typedef struct {
 	Node *value;
 	StringView memberName;
 	u64 memberIdx;
+	bool isSpread;
 } NodeValueStructValue;
 
 typedef struct {
@@ -170,7 +171,7 @@ typedef struct {
 	union {
 		Any direct;
 		struct { Dynlist(Node *) values; } array;
-		struct { Dynlist(NodeValueStructValue) values; } strct;
+		struct { bool hasSpread; Dynlist(NodeValueStructValue) values; } strct;
 		struct { Dynlist(Node *) values; } tuple;
 	};
 } NodeValue;
