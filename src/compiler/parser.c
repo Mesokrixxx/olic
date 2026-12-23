@@ -245,19 +245,19 @@ closed:;
 }
 
 static bool identIsArrayType(Parser *parser, const Lexer *lexer) {
-	return lexer->tokens[parser->idx + 1].kind == TOKEN_LBRACKET 
-		&& (lexer->tokens[parser->idx + 2].kind == TOKEN_RBRACKET
-			|| lexer->tokens[parser->idx + 2].kind == TOKEN_STAR); 
+	return lexer->tokens[parser->idx].kind == TOKEN_LBRACKET 
+		&& (lexer->tokens[parser->idx + 1].kind == TOKEN_RBRACKET
+			|| lexer->tokens[parser->idx + 1].kind == TOKEN_STAR); 
 }
 
 static bool _handleType(Parser *parser, const Lexer *lexer, Node *dst, const char *filePath);
 
 static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath, Node *dest, u8 minBp) {
-	Node lnode = { .allocator = dest->allocator };
+	const Token *tok = consume(parser, lexer);
 
-	switch (peek(parser, lexer)) {
+	Node lnode = { .allocator = dest->allocator, .token = tok };
+	switch (tok->kind) {
 		case (TOKEN_VALUE):
-			lnode.token = consume(parser, lexer);
 			lnode.kind = NODE_VALUE;
 			lnode.value = (NodeValue){
 				.kind = NODEVALUE_DIRECT,
@@ -267,12 +267,12 @@ static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath,
 
 		case (TOKEN_IDENT):
 			if (identIsArrayType(parser, lexer)) {
+				parser->idx--;
 				lnode.kind = NODE_TYPE;
 				if (!_handleType(parser, lexer, &lnode, filePath))
 					return false;
 				break ;
 			}
-			lnode.token = consume(parser, lexer);
 			lnode.kind = NODE_VAR;
 			lnode.var = lnode.token->ident;
 			break ;
@@ -284,7 +284,6 @@ static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath,
 			break ;
 
 		case (TOKEN_LPAREN):
-			lnode.token = consume(parser, lexer);
 			if (!prattParse(parser, lexer, filePath, &lnode, 0))
 				return false;
 			if (peek(parser, lexer) == TOKEN_COMMA) {
@@ -323,7 +322,6 @@ static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath,
 			Dynlist(Node *) arrValues;
 			dynlist_init(parser->allocator, &arrValues);
 
-			lnode.token = consume(parser, lexer);
 			lnode.kind = NODE_VALUE;
 			lnode.value = (NodeValue){
 				.kind = NODEVALUE_ARRAY,

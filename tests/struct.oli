@@ -29,7 +29,7 @@ fn main() {
 	}
 
     let struct3: { x, y } = {
-        ...test,
+        ...test, // only work with variable 
     }
 
     // { testX } = struct3

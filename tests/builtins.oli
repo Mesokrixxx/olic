@@ -1,0 +1,13 @@
+fn extern write(fd: i32, buf: u8[*], n: u64): i64
+
+fn main() {
+    // let test: typeof({ x: i32, y: i32 }) = { 1, 2 }
+    // let test2: typeof((i32, i32)) = (1, 2)
+    // let test3 = sizeof({ x: i32, y: i32 })
+    // let test4 = sizeof((i32, i32))
+
+    let str = "Hello\n, World\n"
+    let hello = slice(str, 6)
+
+    return 0
+}

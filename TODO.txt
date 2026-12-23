@@ -17,6 +17,9 @@
 - wildcard should be usable everywhere (lets statement, function arg, etc)
 - runtime check with traps on array indexation with runtime defined size
 - constexpr / consteval equivalent
-- let test = { ...struct } only work if struct is a variable: might need to handle 
-expressions by adding a pre let node
 - main wrapper call malloc, implement alloca builtin to alloc on the stack ? 
+
+UNFINISHED TESTS:
+- struct.oli
+- tuples.oli
+- builtins.oli
