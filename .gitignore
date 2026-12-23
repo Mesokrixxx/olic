@@ -5,6 +5,8 @@ olic
 olic.exe
 olic.pdb
 
+a.out
+
 include/shic
 lib/shic.lib
 lib/libshic.a
