@@ -146,6 +146,12 @@ void node_dump(const Node *node) {
 					print(")");
 					break ;
 
+				case (BUILTIN_SIZEOF):
+					print("sizeof(");
+					node_dump(node->callBuiltin.sizeOf);
+					print(")");
+					break ;
+
 				default:
 					unreachable();
 			}
@@ -391,6 +397,10 @@ void node_destroyInner(Node *node) {
 				case (BUILTIN_SLICE):
 					node_destroy(node->callBuiltin.slice.ptr);
 					node_destroy(node->callBuiltin.slice.len);
+					break ;
+
+				case (BUILTIN_SIZEOF):
+					node_destroy(node->callBuiltin.sizeOf);
 					break ;
 
 				default:

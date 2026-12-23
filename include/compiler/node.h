@@ -88,9 +88,11 @@ typedef struct {
 	enum {
 		BUILTIN_ARRAY_SIZE,
 		BUILTIN_SLICE,
+		BUILTIN_SIZEOF
 	} kind;
 	union {
 		Node *array;
+		Node *sizeOf;
 		struct { Node *ptr; Node *len; } slice;
 	};
 } NodeBuiltin;

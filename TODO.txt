@@ -1,4 +1,4 @@
-- resolver need to check return statements
+- resolver need to check return statements (if not returning none)
 - resolver need to check lvalues/rvalues (for now 5 = 3, 3++, etc is accepted)
 - Avoid conversion of out-bound numbers (UINT64_MAX u64 -> u32)
 - token_infoDump doesn't handle tabs
@@ -17,7 +17,6 @@
 - wildcard should be usable everywhere (lets statement, function arg, etc)
 - runtime check with traps on array indexation with runtime defined size
 - constexpr / consteval equivalent
-- typeof(char[] or i32 or any type) isn't supported
 - let test = { ...struct } only work if struct is a variable: might need to handle 
 expressions by adding a pre let node
 - main wrapper call malloc, implement alloca builtin to alloc on the stack ? 

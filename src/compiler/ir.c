@@ -507,6 +507,9 @@ static LLVMValueRef builtinTranslate(IRContext *ctx, const Node *node, IRScope *
 			LLVMValueRef len = node_translate(ctx, node->callBuiltin.slice.len, scope, false);
 			return fatPointerBuild(ctx, node->solvedType, ptr, len);
 
+		case (BUILTIN_SIZEOF):
+			return LLVMSizeOf(typeGetStorageRef(ctx, node->callBuiltin.sizeOf->solvedType));
+
 		default:
 			unreachable();
 	}

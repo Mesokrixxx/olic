@@ -244,25 +244,47 @@ closed:;
 	return true;
 }
 
-static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath, Node *dest, u8 minBp) {
-	const Token *tok = consume(parser, lexer);
+static bool identIsArrayType(Parser *parser, const Lexer *lexer) {
+	return lexer->tokens[parser->idx + 1].kind == TOKEN_LBRACKET 
+		&& (lexer->tokens[parser->idx + 2].kind == TOKEN_RBRACKET
+			|| lexer->tokens[parser->idx + 2].kind == TOKEN_STAR); 
+}
 
-	Node lnode = { .allocator = dest->allocator, .token = tok };
-	switch (tok->kind) {
+static bool _handleType(Parser *parser, const Lexer *lexer, Node *dst, const char *filePath);
+
+static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath, Node *dest, u8 minBp) {
+	Node lnode = { .allocator = dest->allocator };
+
+	switch (peek(parser, lexer)) {
 		case (TOKEN_VALUE):
+			lnode.token = consume(parser, lexer);
 			lnode.kind = NODE_VALUE;
 			lnode.value = (NodeValue){
 				.kind = NODEVALUE_DIRECT,
-				.direct = tok->value,
+				.direct = lnode.token->value,
 			};
 			break ;
 
 		case (TOKEN_IDENT):
+			if (identIsArrayType(parser, lexer)) {
+				lnode.kind = NODE_TYPE;
+				if (!_handleType(parser, lexer, &lnode, filePath))
+					return false;
+				break ;
+			}
+			lnode.token = consume(parser, lexer);
 			lnode.kind = NODE_VAR;
-			lnode.var = tok->ident;
+			lnode.var = lnode.token->ident;
+			break ;
+
+		case (TOKEN_FN):
+			lnode.kind = NODE_TYPE;
+			if (!_handleType(parser, lexer, &lnode, filePath))
+				return false;
 			break ;
 
 		case (TOKEN_LPAREN):
+			lnode.token = consume(parser, lexer);
 			if (!prattParse(parser, lexer, filePath, &lnode, 0))
 				return false;
 			if (peek(parser, lexer) == TOKEN_COMMA) {
@@ -301,6 +323,7 @@ static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath,
 			Dynlist(Node *) arrValues;
 			dynlist_init(parser->allocator, &arrValues);
 
+			lnode.token = consume(parser, lexer);
 			lnode.kind = NODE_VALUE;
 			lnode.value = (NodeValue){
 				.kind = NODEVALUE_ARRAY,
@@ -335,7 +358,9 @@ static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath,
 			break ;
 
 		default:
-			BindingPower bp = bindingpower_prefix(tok->kind);
+			lnode.token = consume(parser, lexer);
+
+			BindingPower bp = bindingpower_prefix(lnode.token->kind);
 			if (bp.right) {
 				Node rnode = { .allocator = parser->allocator };
 				if (!prattParse(parser, lexer, filePath, &rnode, bp.right)) {
@@ -348,13 +373,13 @@ static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath,
 
 				lnode.kind = NODE_LUNARY;
 				lnode.unary = (NodeUnary){
-					.op = tok->kind,
+					.op = lnode.token->kind,
 					.expr = rnode_ptr
 				};
 				break ;
 			}
 
-			parserError(tok, filePath, "expected expression");
+			parserError(lnode.token, filePath, "expected expression");
 			return false;
 	}
 
@@ -431,8 +456,6 @@ static Node *nodeTypeAuto(Parser *parser) {
 	};
 	return node;
 }
-
-static Node *handleType(Parser *parser, const Lexer *lexer, const char *filePath);
 
 static bool handleTypeDirectOrArray(Parser *parser, const Lexer *lexer, Node *dst, const char *filePath) {
 	const Token *tok = consume(parser, lexer);
@@ -598,51 +621,54 @@ static bool handleTypeTuple(Parser *parser, const Lexer *lexer, Node *dst, const
 	return true;
 }
 
-static Node *handleType(Parser *parser, const Lexer *lexer, const char *filePath) {
-	Node *node = node_create(parser->allocator, NODE_TYPE);
-
+static bool _handleType(Parser *parser, const Lexer *lexer, Node *dst, const char *filePath) {
 	const Token *tok = nullptr;
 	switch (peek(parser, lexer)) {
 		case (TOKEN_IDENT):
-			if (!handleTypeDirectOrArray(parser, lexer, node, filePath)) {
-				node_destroy(node);
-				return nullptr;
+			if (!handleTypeDirectOrArray(parser, lexer, dst, filePath)) {
+				return false;
 			}
 			break ;
 
 		case (TOKEN_FN):
 			tok = consume(parser, lexer);
-			if (!handleTypeFn(parser, lexer, node, filePath)) {
-				node_destroy(node);
-				return nullptr;
+			if (!handleTypeFn(parser, lexer, dst, filePath)) {
+				return false;
 			}
 			break ;
 
 		case (TOKEN_LCBRACKET):
 			tok = consume(parser, lexer);
-			if (!handleTypeStruct(parser, lexer, node, filePath)) {
-				node_destroy(node);
-				return nullptr;
+			if (!handleTypeStruct(parser, lexer, dst, filePath)) {
+				return false;
 			}
 			break ;
 
 		case (TOKEN_LPAREN):
 			tok = consume(parser, lexer);
-			if (!handleTypeTuple(parser, lexer, node, filePath)) {
-				node_destroy(node);
-				return nullptr;
+			if (!handleTypeTuple(parser, lexer, dst, filePath)) {
+				return false;
 			}
 			break ;
 
 		default:
 			parserError(consume(parser, lexer), filePath, 
 				"expected type definition");
-			node_destroy(node);
-			return nullptr;
+			return false;
 	}
 
 	if (tok)
-		node->token = tok;
+		dst->token = tok;
+	return true;
+}
+
+static Node *handleType(Parser *parser, const Lexer *lexer, const char *filePath) {
+	Node *node = node_create(parser->allocator, NODE_TYPE);
+	
+	if (!_handleType(parser, lexer, node, filePath)) {
+		node_destroy(node);
+		return nullptr;
+	}
 	return node;
 }
 

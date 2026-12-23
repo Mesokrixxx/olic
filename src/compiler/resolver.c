@@ -12,7 +12,8 @@ typedef enum : u8 {
 
 #define _BUILTINS_FUNCTION_LIST(X) \
 	X("slice", 2, BUILTINFN_FN, Slice) \
-	X("typeof", 1, BUILTINFN_TYPE, Typeof)
+	X("typeof", 1, BUILTINFN_TYPE, Typeof) \
+	X("sizeof", 1, BUILTINFN_FN, Sizeof)
 #define _BUILTINS_METHOD_LIST(X) \
 	X("size", 0, TYPE_ARRAY, Size)
 
@@ -694,14 +695,42 @@ static Type *resolveCallBuiltinSlice(Resolver *resolver, Node *node, ResolverSco
 	return type_array(allocator(resolver->arena), elemType, false, 0);
 }
 
+static Type *resolveTypeOrExprArg(Resolver *resolver, Node *arg, ResolverScope *scope, const char *filePath) {
+	if (arg->kind == NODE_TYPE)
+		return typeFromNode(resolver, arg, scope, filePath);
+
+	if (arg->kind == NODE_VAR) {
+		Type **typePtr = map_get(resolver->types, &arg->var);
+		if (typePtr) {
+			arg->solvedType = *typePtr;
+			return arg->solvedType;
+		}
+	}
+
+	return resolveExpression(resolver, arg, scope, nullptr, filePath);
+}
+
 static Type *resolveCallBuiltinTypeof(Resolver *resolver, Node *node, ResolverScope *scope, Type *, const char *filePath) {
-	Type *type = resolveExpression(resolver, node->call.args[0], scope, nullptr, filePath);
+	Type *type = resolveTypeOrExprArg(resolver, node->call.args[0], scope, filePath);
 	if (!type)
 		return nullptr;
 
 	node->kind = NODE_TYPE;
 	node->solvedType = type;
 	return type;
+}
+
+static Type *resolveCallBuiltinSizeof(Resolver *resolver, Node *node, ResolverScope *scope, Type *, const char *filePath) {
+	Type *type = resolveTypeOrExprArg(resolver, node->call.args[0], scope, filePath);
+	if (!type)
+		return nullptr;
+
+	node->kind = NODE_BUILTIN;
+	node->callBuiltin = (NodeBuiltin){
+		.kind = BUILTIN_SIZEOF,
+		.sizeOf = node->call.args[0],
+	};
+	return type_primitive(resolver->allocator, ANY_U64);
 }
 
 static bool resolveCallBuiltin(Resolver *resolver, Node *node, ResolverScope *scope, Type **dest, Type *expectedType, const char *filePath) {
@@ -714,7 +743,7 @@ static bool resolveCallBuiltin(Resolver *resolver, Node *node, ResolverScope *sc
 	BuiltinFunctionCallback *cb = map_get(resolver->builtinsFn, &fn);
 	if (!cb)
 		return true;
-	
+
 	*dest = (*cb)(resolver, node, scope, expectedType, filePath);
 	return *dest;
 }
@@ -936,6 +965,10 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 
 		case (NODE_REST):
 			return resolveRest(resolver, node, scope, filePath);
+
+		case (NODE_TYPE):
+			resolverError(node, filePath, "type can't be used as a value");
+			return nullptr;
 
 		default:
 			unreachable();

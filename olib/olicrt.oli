@@ -13,7 +13,7 @@ fn strlen(str: char[*]) {
 }
 
 fn main(ac: i32, av: char[*][*]): i32 {
-    let mem: char[][*] = malloc(16 * ac) // sizeof(char[])
+    let mem: char[][*] = malloc(sizeof(char[]) * ac)
     let args: char[][] = slice(mem, ac)
 
     let i: u64 = 0
