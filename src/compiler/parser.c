@@ -460,7 +460,7 @@ static bool handleTypeDirectOrArray(Parser *parser, const Lexer *lexer, Node *ds
 
 	dst->type = (NodeType){
 		.kind = NODETYPE_DIRECT,
-		.name = tok->ident,
+		.directName = tok->ident,
 	};
 	dst->token = tok;
 
@@ -496,7 +496,7 @@ static bool handleTypeDirectOrArray(Parser *parser, const Lexer *lexer, Node *ds
 
 			Node *node = 
 				node_create(parser->allocator, NODE_VAR);
-			node->var = dst->type.name;
+			node->var = dst->type.directName;
 			node->token = dst->token;
 
 			dst->kind = NODE_CALL;
@@ -1090,16 +1090,40 @@ static Node *handleReturn(Parser *parser, const Lexer *lexer, const char *filePa
 	return node;
 }
 
+static Node *handleTypename(Parser *parser, const Lexer *lexer, const char *filePath) {
+	Node *node = node_create(parser->allocator, NODE_TYPENAME);
+
+	const Token *tok = expect(parser, lexer, TOKEN_IDENT, filePath);
+	if (!tok) {
+		node_destroy(node);
+		return nullptr;
+	}
+
+	node->typename.name = tok->ident;
+
+	if (!expect(parser, lexer, TOKEN_COLON, filePath)) {
+		node_destroy(node);
+		return nullptr;
+	}
+
+	node->typename.definition = handleType(parser, lexer, filePath);
+	if (!node->typename.definition) {
+		node_destroy(node);
+		return nullptr;
+	}
+
+	return node;
+}
+
 static Node *handleBlock(Parser *parser, const Lexer *lexer, const char *filePath) {
 	Node *node = node_create(parser->allocator, NODE_BLOCK);
 
 	while (true) {
 		Node *innerNode = nullptr;
 		
-		const Token *tok = nullptr;
-		switch (peek(parser, lexer)) {
+		const Token *tok = consume(parser, lexer);
+		switch (tok->kind) {
 			case (TOKEN_RCBRACKET):
-				tok = consume(parser, lexer);
 				return node;
 
 			case (TOKEN_EOF):
@@ -1108,41 +1132,39 @@ static Node *handleBlock(Parser *parser, const Lexer *lexer, const char *filePat
 				break ;
 
 			case (TOKEN_NEWLINE):
-				tok = consume(parser, lexer);
 				continue ;
 
+			case (TOKEN_TYPENAME):
+				innerNode = handleType(parser, lexer, filePath);
+				break ;
+
 			case (TOKEN_LET):
-				tok = consume(parser, lexer);
 				if (!handleLet(parser, lexer, node, filePath))
 					break ;
 				continue ;
 
 			case (TOKEN_RETURN):
-				tok = consume(parser, lexer);
 				innerNode = handleReturn(parser, lexer, filePath);
 				break ;
 
 			case (TOKEN_IF):
-				tok = consume(parser, lexer);
 				innerNode = handleCond(parser, lexer, filePath);
 				break ;
 
 			case (TOKEN_LOOP):
-				tok = consume(parser, lexer);
 				innerNode = handleLoop(parser, lexer, filePath);
 				break ;
 
 			case (TOKEN_BREAK):
-				tok = consume(parser, lexer);
 				innerNode = node_create(parser->allocator, NODE_BREAK);
 				break ;
 
 			case (TOKEN_CONTINUE):
-				tok = consume(parser, lexer);
 				innerNode = node_create(parser->allocator, NODE_CONTINUE);
 				break ;
 
 			default:
+				parser->idx--;
 				innerNode = handleExpression(parser, lexer, filePath);
 				break ;
 		}
@@ -1287,6 +1309,10 @@ bool parser_parse(Parser *parser, const Lexer *lexer, const char *filePath) {
 		switch (tok->kind) {
 			case (TOKEN_FN):
 				node = handleFn(parser, lexer, filePath);
+				break ;
+
+			case (TOKEN_TYPENAME):
+				node = handleTypename(parser, lexer, filePath);
 				break ;
 
 			case (TOKEN_NEWLINE):

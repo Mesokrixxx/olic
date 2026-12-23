@@ -15,6 +15,8 @@ DEBUG ?= 1
 ifeq ($(DEBUG),1)
 	CFLAGS += -g3 -O0
 	LDFLAGS += -g
+else
+	CFLAGS += -O3
 endif
 
 ifeq ($(OS),Windows_NT)

@@ -725,6 +725,9 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 			LLVMBuildBr(ctx->builder, fnBlock);
 			return nullptr;
 
+		case (NODE_TYPENAME):
+			return nullptr;
+
 		case (NODE_BLOCK):
 			IRScope *blockScope = irscope_create(ctx, scope);
 

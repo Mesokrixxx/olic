@@ -7,6 +7,7 @@
 
 typedef enum : u8 {
 	NODE_INVALID,
+	NODE_TYPENAME,
 	NODE_FN,
 	NODE_ARG,
 	NODE_BLOCK,
@@ -38,6 +39,11 @@ typedef struct {
 	Node *block;
 	bool isExtern;
 } NodeFn;
+
+typedef struct {
+	StringView name;
+	Node *definition;
+} NodeTypename;
 
 typedef struct {
 	StringView name;
@@ -143,7 +149,7 @@ typedef struct {
 		NODETYPE_TUPLE,
 	} kind;
 	union {
-		StringView name;
+		StringView directName;
 		struct { Node *retType; Dynlist(Node *) args; } fn;
 		struct { Node *elemType; } array;
 		struct { Dynlist(NodeTypeStructMember) members; } strct;
@@ -193,6 +199,7 @@ typedef struct node {
 	NodeKind kind;
 	union {
 		NodeFn fn;
+		NodeTypename typename;
 		NodeArg arg;
 		NodeBlock block;
 		NodeLet let;

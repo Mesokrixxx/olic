@@ -169,7 +169,7 @@ bool type_eq(const Type *t1, const Type *t2) {
 					return false;
 			}
 			return true;
-		
+
 		default:
 			return true;
 	}
@@ -326,7 +326,7 @@ void type_destroy(Type *type) {
 				type_destroy(*it.elem);
 			dynlist_destroy(type->desc.tuple.elemTypes);
 			break ;
-			
+
 		default:
 			break ;
 	}

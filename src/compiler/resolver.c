@@ -1,8 +1,6 @@
 #include "compiler/resolver.h"
 #include "shic/debug/assert.h"
-#include "shic/core/fnattrib.h"
 #include "shic/error/error.h"
-#include <ctype.h>
 
 typedef enum : u8 {
 	BUILTINFN_FN,
@@ -16,6 +14,11 @@ typedef enum : u8 {
 	X("sizeof", 1, BUILTINFN_FN, Sizeof)
 #define _BUILTINS_METHOD_LIST(X) \
 	X("size", 0, TYPE_ARRAY, Size)
+
+typedef struct {
+	Type *type;
+	bool isType;	
+} ResolverScopeValue;
 
 typedef struct resolverScope {
 	struct resolverScope *parent;
@@ -83,7 +86,7 @@ static bool builtinfunctionCmp(Map *, const void *ptr1, const void *ptr2) {
 
 static ResolverScope *scopeCreate(Resolver *resolver, ResolverScope *parent) {
 	Map *values = map_create(allocator(resolver->arena),
-		sizeof(StringView), sizeof(Type *),
+		sizeof(StringView), sizeof(ResolverScopeValue),
 		map_stringviewHash, map_stringviewCmp);
 
 	ResolverScope *scope = arena_alloc(resolver->arena, sizeof(ResolverScope));
@@ -95,31 +98,75 @@ static ResolverScope *scopeCreate(Resolver *resolver, ResolverScope *parent) {
 	return scope;
 }
 
-static Type *_scopeGetIntern(ResolverScope *scope, StringView name) {
+static ResolverScopeValue *_scopeGetIntern(ResolverScope *scope, StringView name) {
 	if (!scope)
 		return nullptr;
 
-	Type **storedType = 
+	ResolverScopeValue *storedType = 
 		map_get(scope->values, &name);
-	return storedType ? *storedType : _scopeGetIntern(scope->parent, name);
+	return storedType ? storedType : _scopeGetIntern(scope->parent, name);
 }
 
-static Type *scopeGet(ResolverScope *scope, StringView name, const Node *node, const char *filePath) {
-	Type *type = _scopeGetIntern(scope, name);
+static Type *scopeGetSymbol(ResolverScope *scope, StringView name, const Node *node, const char *filePath) {
+	ResolverScopeValue *type = _scopeGetIntern(scope, name);
 
-	if (type)
-		return type;
+	if (type) {
+		if (type->isType) {
+			resolverError(node, filePath, "unexpected typename '{}'", name);
+			return nullptr;
+		}
+		return type->type;
+	}
 	resolverError(node, filePath, "undefined variable '{}'", name);
 	return nullptr;
 }
 
-static bool scopeAdd(ResolverScope *scope, Node *node, StringView name, Type *type, const char *filePath) {
-	if (map_get(scope->values, &name)) {
-		resolverError(node, filePath, "redefinition of symbol '{}'", name);
+static Type *scopeGetType(ResolverScope *scope, StringView name, const Node *node, const char *filePath) {
+	ResolverScopeValue *type = _scopeGetIntern(scope, name);
+
+	if (type) {
+		if (!type->isType) {
+			resolverError(node, filePath, "expected typename '{}'", name);
+			return nullptr;
+		}
+		return type->type;
+	}
+	resolverError(node, filePath, "undefined typename '{}'", name);
+	return nullptr;
+}
+
+static bool scopeAddSymbol(ResolverScope *scope, Node *node, StringView name, Type *type, const char *filePath) {
+	ResolverScopeValue *rsval = map_get(scope->values, &name);
+	if (rsval) {
+		if (rsval->isType)
+			resolverError(node, filePath, "unexpected typename '{}'", name);
+		else
+			resolverError(node, filePath, "redefinition of symbol '{}'", name);
 		return false;
 	}
 
-	map_insert(scope->values, &name, &type);
+	ResolverScopeValue val = {
+		.type = type,
+	};
+	map_insert(scope->values, &name, &val);
+	return true;
+}
+
+static bool scopeAddType(ResolverScope *scope, Node *node, StringView name, Type *type, const char *filePath) {
+	ResolverScopeValue *rsval = map_get(scope->values, &name);
+	if (rsval) {
+		if (rsval->isType)
+			resolverError(node, filePath, "redefinition of typename '{}'", name);
+		else
+			resolverError(node, filePath, "unexpected symbol '{}'", name);
+		return false;
+	}
+
+	ResolverScopeValue val = {
+		.type = type,
+		.isType = true,
+	};
+	map_insert(scope->values, &name, &val);
 	return true;
 }
 
@@ -133,13 +180,7 @@ static Type *typeFromNodeType(Resolver *resolver, Node *node, ResolverScope *sco
 			return type_create(allocator(resolver->arena), TYPE_AUTO);
 
 		case (NODETYPE_DIRECT):
-			Type **cachedTypePtr = map_get(resolver->types, &nodetype.name);
-			
-			if (!cachedTypePtr) {
-				resolverError(node, filePath, "undefined type name '{}'", nodetype.name);
-				return nullptr;	
-			}
-			return cachedTypePtr ? *cachedTypePtr : nullptr;
+			return scopeGetType(scope, node->type.directName, node, filePath);
 
 		case (NODETYPE_FN):
 			Type *retType = typeFromNode(resolver, nodetype.fn.retType, scope, filePath);
@@ -233,7 +274,7 @@ static Type *typeFromNode(Resolver *resolver, Node *node, ResolverScope *scope, 
 	return type;
 }
 
-static void typesInit(Resolver *resolver) {
+static void typesInit(Resolver *resolver, ResolverScope *scope) {
 	const struct {
 		StringView name;
 		TypeKind typeKind;
@@ -242,12 +283,9 @@ static void typesInit(Resolver *resolver) {
 		{ .name = STRINGVIEW("auto"), .typeKind = TYPE_AUTO },
 	};
 
-	map_clear(resolver->types);
-
 #define X(cstr, target) do { \
 		Type *primitiveType = type_primitive(allocator(resolver->arena), target); \
-		StringView primitiveSv = STRINGVIEW(cstr); \
-		map_insert(resolver->types, &primitiveSv, &primitiveType); \
+		scopeAddType(scope, nullptr, STRINGVIEW(cstr), primitiveType, nullptr); \
 		resolver->primitiveTypes[target] = primitiveType; \
 	} while (0);
 	_TYPE_PRIMITIVE_LIST(X)
@@ -256,7 +294,7 @@ static void typesInit(Resolver *resolver) {
 	for (u64 i = 0; i < ARRAY_SIZE(BUILTINS); i++) {
 		Type *type = type_create(allocator(resolver->arena), BUILTINS[i].typeKind);
 
-		map_insert(resolver->types, &BUILTINS[i].name, &type);
+		scopeAddType(scope, nullptr, BUILTINS[i].name, type, nullptr);
 	}
 }
 
@@ -700,9 +738,9 @@ static Type *resolveTypeOrExprArg(Resolver *resolver, Node *arg, ResolverScope *
 		return typeFromNode(resolver, arg, scope, filePath);
 
 	if (arg->kind == NODE_VAR) {
-		Type **typePtr = map_get(resolver->types, &arg->var);
-		if (typePtr) {
-			arg->solvedType = *typePtr;
+		ResolverScopeValue *rsval = _scopeGetIntern(scope, arg->var);
+		if (rsval && rsval->isType) {
+			arg->solvedType = rsval->type;
 			return arg->solvedType;
 		}
 	}
@@ -958,7 +996,7 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 		case (NODE_VAR):
 			if (!compileOptions->noEntry && stringview_eq(node->var, MAIN_SV))
 				node->var = MAIN_CHANGEDNAME;
-			return scopeGet(scope, node->var, node, filePath);
+			return scopeGetSymbol(scope, node->var, node, filePath);
 
 		case (NODE_VALUE):
 			return resolveValue(resolver, node, scope, expectedType, filePath);
@@ -1047,7 +1085,7 @@ static bool resolveLet(Resolver *resolver, Node *node, ResolverScope *scope, con
 		return false;
 	}
 
-	if (!scopeAdd(scope, node, node->let.name, letType, filePath))
+	if (!scopeAddSymbol(scope, node, node->let.name, letType, filePath))
 		return false;
 	node->solvedType = letType;
 	return true;
@@ -1090,11 +1128,11 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 
 				current->solvedType = argType;
 				dynlist_pushBack(&fnType->desc.fn.argTypes, &argType);
-				if (!scopeAdd(argScope, node, current->arg.name, argType, filePath))
+				if (!scopeAddSymbol(argScope, node, current->arg.name, argType, filePath))
 					return false;
 			}
 
-			if (!scopeAdd(scope, node, node->fn.name, fnType, filePath))
+			if (!scopeAddSymbol(scope, node, node->fn.name, fnType, filePath))
 				return false;
 			if (node->fn.block) {
 				if (!resolveStatement(resolver, node->fn.block, argScope, fnRetType, filePath))
@@ -1107,6 +1145,14 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 				return false;
 			}
 			node->solvedType = fnType;
+			break ;
+
+		case (NODE_TYPENAME):
+			Type *type = typeFromNode(resolver, node->typename.definition, scope, filePath);
+			if (!type)
+				return false;
+			if (!scopeAddType(scope, node, node->typename.name, type, filePath))
+				return false;
 			break ;
 
 		case (NODE_BLOCK):
@@ -1200,11 +1246,6 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 Resolver *resolver_create(Allocator *allocator) {
 	Arena *arena = arena_create(allocator, 1024);
 
-	Map *types = 
-		map_create(allocator,
-			sizeof(StringView), sizeof(Type *),
-			map_stringviewHash, map_stringviewCmp);
-
 	Map *builtinsFn = 
 		map_create(allocator,
 			sizeof(BuiltinFunction), sizeof(BuiltinFunctionCallback),
@@ -1217,7 +1258,6 @@ Resolver *resolver_create(Allocator *allocator) {
 	*resolver = (Resolver){
 		.allocator = allocator,
 		.arena = arena,
-		.types = types,
 		.builtinsFn = builtinsFn,
 		.tmpStringBuf = tmpStringBuf
 	};
@@ -1233,9 +1273,11 @@ Resolver *resolver_create(Allocator *allocator) {
 
 bool resolver_resolve(Resolver *resolver, Parser *parser, const char *filePath, const CompileOptions *opt) {
 	arena_clear(resolver->arena);
-	typesInit(resolver);
+	
+	ResolverScope *mainScope = 
+		scopeCreate(resolver, nullptr);
+	typesInit(resolver, mainScope);
 
-	ResolverScope *mainScope = scopeCreate(resolver, nullptr);
 	bool ret = true;
 
 	compileOptions = opt;
@@ -1259,7 +1301,6 @@ void resolver_destroy(Resolver *resolver) {
 		return ;
 	string_destroy(resolver->tmpStringBuf);
 	map_destroy(resolver->builtinsFn);
-	map_destroy(resolver->types);
 	arena_destroy(resolver->arena);
 	allocator_free(resolver->allocator, resolver);
 }

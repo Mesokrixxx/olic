@@ -5,17 +5,17 @@ typename Rect : { top_left: Point, bottom_right: Point }
 typename int : i32
 
 fn main() {
-	let test = {
-		{ 0, 1 },
-		{ 1, 0 }
-	} as Rect
+    let test = {
+        { 0, 1 },
+        { 1, 0 }
+    } as Rect
 
-	let tmp: Rect {
-		...test
-	}
+    let tmp: Rect = {
+        ...test
+    }
 
-	let test: int = tmp.top_left.y
-	let { top_left : tl, bottom_right : br } = test
+    let test2: int = tmp.top_left.y
+    let { top_left : tl, bottom_right : br } = test
 
-	return 
+    return 0
 }

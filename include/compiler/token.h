@@ -9,6 +9,7 @@
 	X(VALUE, "value")
 
 #define _TOKEN_KEYWORD_LIST(X) \
+	X(TYPENAME, "typename") \
 	X(LOOP, "loop") \
 	X(BREAK, "break") \
 	X(CONTINUE, "continue") \

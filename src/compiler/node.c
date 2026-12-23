@@ -51,6 +51,11 @@ void node_dump(const Node *node) {
 				node_dump(node->fn.block);
 			break ;
 
+		case (NODE_TYPENAME):
+			print("typename {} : ", node->typename.name);
+			node_dump(node->typename.definition);
+			break ;
+
 		case (NODE_ARG):
 			print("{}: ", node->arg.name);
 			node_dump(node->arg.type);
@@ -211,7 +216,7 @@ void node_dump(const Node *node) {
 					break ;
 				
 				case (NODETYPE_DIRECT):
-					print("{}", node->type.name);
+					print("{}", node->type.directName);
 					break ;
 
 				case (NODETYPE_FN):
@@ -350,6 +355,10 @@ void node_destroyInner(Node *node) {
 			dynlist_destroy(node->fn.args);
 			node_destroy(node->fn.returnType);
 			node_destroy(node->fn.block);
+			break ;
+
+		case (NODE_TYPENAME):
+			node_destroy(node->typename.definition);
 			break ;
 
 		case (NODE_ARG):
