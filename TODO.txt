@@ -1,12 +1,10 @@
 - resolver need to check return statements
 - resolver need to check lvalues/rvalues (for now 5 = 3, 3++, etc is accepted)
 - Avoid conversion of out-bound numbers (UINT64_MAX u64 -> u32)
-- Better error messages for resolver that point to the source file (should be done)
 - token_infoDump doesn't handle tabs
 - use ld instead of clang to link 
-- allow auto return type of forward declared function and infer based on body
+- allow auto return type of forwarding declared function and infer based on body
 - allow includes in a certain way
-- stricter array -> raw
 - handle tuple and struct assignation without let keyword
 - start looking for match () {} (produce a value != C switch)
 - enums & unions
@@ -15,7 +13,6 @@
 - type aliasing
 - debug infos handling (handling -debug flag properly)
 - references
-- ... implementations for struct
 - warnings (unused variables, wrong return type, etc)
 - wildcard should be usable everywhere (lets statement, function arg, etc)
 - runtime check with traps on array indexation with runtime defined size
