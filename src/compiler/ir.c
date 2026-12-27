@@ -83,15 +83,15 @@ static LLVMTypeRef typeGetRef(IRContext *ctx, Type *type) {
 			return typeGetPrimitiveRef(ctx, type->desc.primitive);
 
 		case (TYPE_FUNCTION):
-			LLVMTypeRef retType = typeGetStorageRef(ctx, type->desc.fn.retType);
-			Dynlist(Type *) args = type->desc.fn.argTypes;
+			LLVMTypeRef retType = typeGetStorageRef(ctx, type->desc.fn.retType.type);
+			Dynlist(TypeDescMutable) args = type->desc.fn.argTypes;
 
 			u64 argCount = dynlist_size(args);
 			LLVMTypeRef *argTypes = argCount ? 
 				arena_alloc(ctx->arena, sizeof(LLVMTypeRef) * argCount) : nullptr;
 			
 			for (u64 i = 0; i < argCount; i++)
-				argTypes[i] = typeGetStorageRef(ctx, args[i]);
+				argTypes[i] = typeGetStorageRef(ctx, args[i].type);
 			return LLVMFunctionType(retType, argTypes, argCount, false);
 
 		case (TYPE_VOID):
@@ -128,6 +128,9 @@ static LLVMTypeRef typeGetRef(IRContext *ctx, Type *type) {
 			for (u64 i = 0; i < typeCount; i++)
 				typeTRefs[i] = typeGetStorageRef(ctx, types[i]);
 			return LLVMStructTypeInContext(ctx->context, typeTRefs, typeCount, false);
+
+		case (TYPE_REF):
+			return LLVMPointerTypeInContext(ctx->context, 0);
 
 		default:
 			unreachable();
@@ -296,6 +299,17 @@ static LLVMValueRef binaryTranslate(IRContext *ctx, const Node *node, IRScope *s
 		case (TOKEN_EQ):
 		case (TOKEN_NE):
 			return comparisonTranslate(ctx, node->binary.op, lval, rval, isDecimal, isSigned);
+
+		case (TOKEN_MODULO):
+			return isSigned
+				? LLVMBuildSRem(ctx->builder, lval, rval, "smod.tmp")
+				: LLVMBuildURem(ctx->builder, lval, rval, "umod.tmp");
+
+		case (TOKEN_BAND):
+			return LLVMBuildAnd(ctx->builder, lval, rval, "band.tmp");
+
+		case (TOKEN_BOR):
+			return LLVMBuildOr(ctx->builder, lval, rval, "bor.tmp");
 
 		case (TOKEN_ADD):
 			if (isDecimal)
@@ -714,7 +728,7 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 			node_translate(ctx, node->fn.block, argScope, false);
 			
 			if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(ctx->builder))) {
-				Type *retType = node->solvedType->desc.fn.retType;
+				Type *retType = node->solvedType->desc.fn.retType.type;
 				if (retType->kind == TYPE_VOID)
 					LLVMBuildRetVoid(ctx->builder);
 				else
@@ -745,7 +759,8 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 			
 			if (node->let.expr) {
 				LLVMValueRef newVarRef = 
-					node_translate(ctx, node->let.expr, scope, false);
+					node_translate(ctx, node->let.expr, scope, 
+						node->solvedType->kind == TYPE_REF);
 				LLVMBuildStore(ctx->builder, newVarRef, newVarAlloca);
 			}
 			irscope_addVar(scope, node->let.name, newVarAlloca);
@@ -771,7 +786,8 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 			if (node->ret.value) {
 				LLVMBuildRet(
 					ctx->builder, 
-					node_translate(ctx, node->ret.value, scope, false));
+					node_translate(ctx, node->ret.value, scope, 
+						node->solvedType->kind == TYPE_REF));
 			}
 			else
 				LLVMBuildRetVoid(ctx->builder);
@@ -786,13 +802,26 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 				arena_alloc(ctx->arena, sizeof(LLVMValueRef) * callArgCount)
 				: nullptr;
 			
-			for (u64 i = 0; i < callArgCount; i++)
-				args[i] = node_translate(ctx, node->call.args[i], scope, false);
+			Type *callFnSolvedType = node->call.caller->solvedType;
+			for (u64 i = 0; i < callArgCount; i++) {
+				args[i] = node_translate(ctx, node->call.args[i], scope, 
+					callFnSolvedType->desc.fn.argTypes[i].type->kind == TYPE_REF);
+			}
 
-			return 
+			LLVMValueRef callResult = 
 				LLVMBuildCall2(ctx->builder, 
 					callFnType, callFn, args, callArgCount, 
 					node->solvedType->kind == TYPE_VOID ? "" : "call-tmp");
+			
+			if (node->solvedType->kind == TYPE_REF) {
+				if (needAddr)
+					return callResult;
+
+				return LLVMBuildLoad2(
+					ctx->builder, typeGetStorageRef(ctx, node->solvedType->desc.ref.type),
+					callResult, "call.ref.value");
+			}
+			return callResult;
 
 		case (NODE_BUILTIN):
 			return builtinTranslate(ctx, node, scope);
@@ -815,9 +844,21 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 		case (NODE_VAR):
 			IRValue *var = irscope_get(scope, node->var);
 			
-			if (needAddr || var->isFunction)
+			if (var->isFunction)
 				return var->value;
-			return LLVMBuildLoad2(ctx->builder, typeGetStorageRef(ctx, node->solvedType), var->value, "load-tmp");
+
+			LLVMValueRef addr = var->value;
+			Type *varType = node->solvedType;
+			if (node->solvedType->kind == TYPE_REF) {
+				addr = LLVMBuildLoad2(ctx->builder, 
+					typeGetStorageRef(ctx, varType), 
+					addr, "ref.load");
+				varType = node->solvedType->desc.ref.type;
+			}
+
+			if (needAddr)
+				return addr;
+			return LLVMBuildLoad2(ctx->builder, typeGetStorageRef(ctx, varType), addr, "load-tmp");
 
 		case (NODE_VALUE):
 			return valueTranslate(ctx, node, scope);

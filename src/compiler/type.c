@@ -43,10 +43,10 @@ Type *type_primitive(Allocator *allocator, AnyKind primitive) {
 	return type;
 }
 
-Type *type_function(Allocator *allocator, Type *retType) {
+Type *type_function(Allocator *allocator, const TypeDescMutable *retType) {
 	Type *type = 
 		type_create(allocator, TYPE_FUNCTION);
-	type->desc.fn.retType = retType;
+	type->desc.fn.retType = *retType;
 	return type;
 }
 
@@ -66,6 +66,12 @@ Type *type_arrayRaw(Allocator *allocator, Type *elemKind) {
 		type_create(allocator, TYPE_ARRAY_RAW);
 	type->desc.array.elemType = elemKind;
 	return type;
+}
+
+bool type_isAnyArray(const Type *t) {
+	return t->kind == TYPE_ARRAY_RAW 
+		&& t->desc.array.elemType->kind == TYPE_PRIMITIVE 
+		&& t->desc.array.elemType->desc.primitive == ANY_U8;
 }
 
 bool type_structAddMember(Type *dest, Type *member, StringView name) {
@@ -110,6 +116,16 @@ bool type_isSigned(const Type *t) {
 	}
 }
 
+bool type_isInteger(const Type *t) {
+	switch (t->kind) {
+		case (TYPE_PRIMITIVE):
+			return any_isInteger((Any){ .kind = t->desc.primitive });
+
+		default:
+			return false;
+	}
+}
+
 bool type_isDecimal(const Type *t) {
 	switch (t->kind) {
 		case (TYPE_PRIMITIVE):
@@ -134,10 +150,19 @@ bool type_eq(const Type *t1, const Type *t2) {
 		case (TYPE_FUNCTION):
 			if (dynlist_size(t1->desc.fn.argTypes) != dynlist_size(t2->desc.fn.argTypes))
 				return false;
-			if (!type_eq(t1->desc.fn.retType, t2->desc.fn.retType))
+			if (!type_eq(t1->desc.fn.retType.type, t2->desc.fn.retType.type))
 				return false;
+			if (t1->desc.fn.retType.type->kind == TYPE_REF) {
+				if (t1->desc.fn.retType.isMutable != t2->desc.fn.retType.isMutable)
+					return false;
+			}
 			dynlist_forEach(t1->desc.fn.argTypes, it) {
-				if (!type_eq(*it.elem, t2->desc.fn.argTypes[it.idx]))
+				TypeDescMutable *current = it.elem;
+				TypeDescMutable *t2Arg = &t2->desc.fn.argTypes[it.idx];
+
+				if (current->isMutable != t2Arg->isMutable)
+					return false;
+				if (!type_eq(current->type, t2Arg->type))
 					return false;
 			}
 			return true;
@@ -169,6 +194,9 @@ bool type_eq(const Type *t1, const Type *t2) {
 					return false;
 			}
 			return true;
+
+		case (TYPE_REF):
+			return type_eq(t1->desc.ref.type, t2->desc.ref.type);
 
 		default:
 			return true;
@@ -249,11 +277,15 @@ void type_dump(const Type *t) {
 			break ;
 
 		case (TYPE_FUNCTION):
-			print("fn(");
-			type_dump(t->desc.fn.retType);
+			print("fn({}", t->desc.fn.retType.isMutable ? "mut " : "");
+			type_dump(t->desc.fn.retType.type);
 			print(")(");
 			dynlist_forEach(t->desc.fn.argTypes, it) {
-				type_dump(*it.elem);
+				TypeDescMutable *current = it.elem;
+
+				if (current->isMutable)
+					print("mut ");
+				type_dump(current->type);
 				if (it.idx + 1 < it.end)
 					print(", ");
 			}
@@ -294,6 +326,11 @@ void type_dump(const Type *t) {
 			print(")");
 			break ;
 
+		case (TYPE_REF):
+			type_dump(t->desc.ref.type);
+			print("&");
+			break ;
+
 		default:
 			unreachable();
 	}
@@ -305,9 +342,9 @@ void type_destroy(Type *type) {
 	switch (type->kind) {
 		case (TYPE_FUNCTION):
 			dynlist_forEach(type->desc.fn.argTypes, it)
-				type_destroy(*it.elem);
+				type_destroy(it.elem->type);
 			dynlist_destroy(type->desc.fn.argTypes);
-			type_destroy(type->desc.fn.retType);
+			type_destroy(type->desc.fn.retType.type);
 			break ;
 
 		case (TYPE_ARRAY):
@@ -325,6 +362,10 @@ void type_destroy(Type *type) {
 			dynlist_forEach(type->desc.tuple.elemTypes, it)
 				type_destroy(*it.elem);
 			dynlist_destroy(type->desc.tuple.elemTypes);
+			break ;
+
+		case (TYPE_REF):
+			type_destroy(type->desc.ref.type);
 			break ;
 
 		default:

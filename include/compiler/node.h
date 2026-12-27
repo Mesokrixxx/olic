@@ -58,7 +58,8 @@ typedef struct {
 	StringView name;
 	Node *type;
 	Node *expr;
-	
+	bool isMutable;
+
 	bool isPattern;
 	struct {
 		enum {
@@ -140,6 +141,7 @@ typedef struct {
 
 typedef struct {
 	enum {
+		NODETYPE_VOID,
 		NODETYPE_AUTO,
 		NODETYPE_DIRECT,
 		NODETYPE_FN,
@@ -147,6 +149,7 @@ typedef struct {
 		NODETYPE_ARRAY_RAW,
 		NODETYPE_STRUCT,
 		NODETYPE_TUPLE,
+		NODETYPE_REF,
 	} kind;
 	union {
 		StringView directName;
@@ -154,6 +157,7 @@ typedef struct {
 		struct { Node *elemType; } array;
 		struct { Dynlist(NodeTypeStructMember) members; } strct;
 		struct { Dynlist(Node *) types; } tuple;
+		struct { Node *type; } ref;
 	};
 } NodeType;
 
@@ -217,6 +221,8 @@ typedef struct node {
 		NodeValue value;
 		NodeRest rest;
 	};
+	bool isMutable;
+	bool isLValue;
 	Type *solvedType;
 	const Token *token;
 } Node;

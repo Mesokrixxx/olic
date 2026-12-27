@@ -28,9 +28,15 @@ typedef enum {
 	TYPE_ARRAY_RAW,
 	TYPE_STRUCT,
 	TYPE_TUPLE,
+	TYPE_REF,
 } TypeKind;
 
 typedef struct type Type;
+
+typedef struct {
+	Type *type;
+	bool isMutable;
+} TypeDescMutable;
 
 typedef struct {
 	StringView name;
@@ -39,10 +45,11 @@ typedef struct {
 
 typedef union {
 	AnyKind primitive;
-	struct { Type *retType; Dynlist(Type *) argTypes; } fn;
+	struct { TypeDescMutable retType; Dynlist(TypeDescMutable) argTypes; } fn;
 	struct { Type *elemType; bool isSized; u64 size; } array;
 	struct { Dynlist(TypeDescStruct) members; } strct;
 	struct { Dynlist(Type *) elemTypes; } tuple;
+	struct { Type *type; } ref;
 } TypeDesc;
 
 struct type {
@@ -53,9 +60,10 @@ struct type {
 
 Type *type_create(Allocator *allocator, TypeKind kind);
 Type *type_primitive(Allocator *allocator, AnyKind primitive);
-Type *type_function(Allocator *allocator, Type *retType);
+Type *type_function(Allocator *allocator, const TypeDescMutable *retType);
 Type *type_array(Allocator *allocator, Type *elemType, bool isSized, u64 size);
 Type *type_arrayRaw(Allocator *allocator, Type *elemType);
+bool type_isAnyArray(const Type *t);
 bool type_structAddMember(Type *dest, Type *member, StringView name);
 Type *type_structGetMember(const Type *t, StringView name);
 u64 type_structGetMemberIdx(const Type *t, StringView name);
@@ -63,6 +71,7 @@ void type_tupleAddMember(Type *dest, const Type *t);
 bool type_eq(const Type *t1, const Type *t2);
 bool type_isAuto(const Type *t);
 bool type_isSigned(const Type *t);
+bool type_isInteger(const Type *t);
 bool type_isDecimal(const Type *t);
 bool type_castable(const Type *t1, const Type *t2);
 Type *type_common(Type *t1, Type *t2);

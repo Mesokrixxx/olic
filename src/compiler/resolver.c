@@ -17,7 +17,8 @@ typedef enum : u8 {
 
 typedef struct {
 	Type *type;
-	bool isType;	
+	bool isMutable;
+	bool isType;
 } ResolverScopeValue;
 
 typedef struct resolverScope {
@@ -107,10 +108,33 @@ static ResolverScopeValue *_scopeGetIntern(ResolverScope *scope, StringView name
 	return storedType ? storedType : _scopeGetIntern(scope->parent, name);
 }
 
-static Type *scopeGetSymbol(ResolverScope *scope, StringView name, const Node *node, const char *filePath) {
+static void symbolPropagateMutLValue(Node *node, bool isMut) {
+	switch (node->kind) {
+		case (NODE_VAR):
+			node->isMutable = isMut;
+			node->isLValue = true;
+			break ;
+
+		case (NODE_ACCESS):
+			node->isMutable = isMut;
+			node->isLValue = true;
+			symbolPropagateMutLValue(node->access.from, isMut);
+			break ;
+
+		case (NODE_CALL):
+			break ;
+
+		default:
+			unreachable();
+	}
+}
+
+static Type *scopeGetSymbol(ResolverScope *scope, StringView name, Node *node, const char *filePath) {
 	ResolverScopeValue *type = _scopeGetIntern(scope, name);
 
 	if (type) {
+		symbolPropagateMutLValue(node, type->isMutable);
+
 		if (type->isType) {
 			resolverError(node, filePath, "unexpected typename '{}'", name);
 			return nullptr;
@@ -135,7 +159,7 @@ static Type *scopeGetType(ResolverScope *scope, StringView name, const Node *nod
 	return nullptr;
 }
 
-static bool scopeAddSymbol(ResolverScope *scope, Node *node, StringView name, Type *type, const char *filePath) {
+static bool scopeAddSymbol(ResolverScope *scope, Node *node, StringView name, bool isMutable, Type *type, const char *filePath) {
 	ResolverScopeValue *rsval = map_get(scope->values, &name);
 	if (rsval) {
 		if (rsval->isType)
@@ -147,6 +171,7 @@ static bool scopeAddSymbol(ResolverScope *scope, Node *node, StringView name, Ty
 
 	ResolverScopeValue val = {
 		.type = type,
+		.isMutable = isMutable
 	};
 	map_insert(scope->values, &name, &val);
 	return true;
@@ -176,6 +201,9 @@ static Type *typeFromNodeType(Resolver *resolver, Node *node, ResolverScope *sco
 	NodeType nodetype = node->type;
 
 	switch (nodetype.kind) {
+		case (NODETYPE_VOID):
+			return type_create(allocator(resolver->arena), TYPE_VOID);
+
 		case (NODETYPE_AUTO):
 			return type_create(allocator(resolver->arena), TYPE_AUTO);
 
@@ -187,12 +215,14 @@ static Type *typeFromNodeType(Resolver *resolver, Node *node, ResolverScope *sco
 			if (!retType)
 				return nullptr;
 
-			Type *fnType = type_function(allocator(resolver->arena), retType);
+			Type *fnType = type_function(allocator(resolver->arena), &(TypeDescMutable){ retType, nodetype.fn.retType->isMutable });
 			dynlist_forEach(nodetype.fn.args, it) {
-				Type *argType = typeFromNode(resolver, *it.elem, scope, filePath);
+				Node *current = *it.elem;
+
+				Type *argType = typeFromNode(resolver, current, scope, filePath);
 				if (!argType)
 					return nullptr;
-				dynlist_pushBack(&fnType->desc.fn.argTypes, &argType);
+				dynlist_pushBack(&fnType->desc.fn.argTypes, (&(TypeDescMutable){ argType, current->isMutable }));
 			}
 			return fnType;
 
@@ -232,6 +262,12 @@ static Type *typeFromNodeType(Resolver *resolver, Node *node, ResolverScope *sco
 				type_tupleAddMember(typeTuple, valueType);
 			}
 			return typeTuple;
+
+		case (NODETYPE_REF):
+			Type *typeRef = 
+				type_create(allocator(resolver->arena), TYPE_REF);
+			typeRef->desc.ref.type = typeFromNode(resolver, node->type.ref.type, scope, filePath);
+			return typeRef;
 
 		default:
 			unreachable();
@@ -383,6 +419,26 @@ static Type *resolveBinary(Resolver *resolver, Node *node, ResolverScope *scope,
 			binaryTypeRet = resolver->primitiveTypes[ANY_BOOL];
 			break ;
 
+		case (TOKEN_MODULO):
+		case (TOKEN_BAND):
+		case (TOKEN_BOR):
+			binaryTypeRet = type_common(lbvalType, rbvalType);
+			if (!binaryTypeRet) {
+				resolverError(node, filePath, "no common type for binary operation");
+				return nullptr;
+			}
+
+			if (!type_isInteger(binaryTypeRet)) {
+				resolverError(node, filePath, "operation require integers");
+				return nullptr;
+			}
+
+			if (!addCastIfNeeded(resolver, &node->binary.left, lbvalType, binaryTypeRet, filePath))
+				return nullptr;
+			if (!addCastIfNeeded(resolver, &node->binary.right, rbvalType, binaryTypeRet, filePath))
+				return nullptr;
+			break ;
+
 		case (TOKEN_ADD):
 		case (TOKEN_SUB):
 		case (TOKEN_STAR):
@@ -400,6 +456,17 @@ static Type *resolveBinary(Resolver *resolver, Node *node, ResolverScope *scope,
 			break ;
 
 		case (TOKEN_ASSIGN):
+			if (!node->binary.left->isLValue) {
+				resolverError(node->binary.left, filePath, "value is not assignable");
+				return nullptr;
+			}
+
+			if (!node->binary.left->isMutable) {
+				resolverError(node->binary.left, filePath, "value is immutable");
+				return nullptr;
+			}
+
+
 			binaryTypeRet = lbvalType;
 			if (!addCastIfNeeded(resolver, &node->binary.right, rbvalType, binaryTypeRet, filePath))
 				return nullptr;
@@ -420,6 +487,15 @@ static Type *resolveUnary(Resolver *resolver, Node *node, ResolverScope *scope, 
 	switch (node->unary.op) {
 		case (TOKEN_INC):
 		case (TOKEN_DEC):
+			if (!node->unary.expr->isLValue) {
+				resolverError(node->unary.expr, filePath, "value is not assignable");
+				return nullptr;
+			}
+
+			if (!node->unary.expr->isMutable) {
+				resolverError(node->unary.expr, filePath, "valus is immutable");
+				return nullptr;
+			}
 			break ;
 
 		default:
@@ -715,9 +791,11 @@ static Type *resolveCallBuiltinSlice(Resolver *resolver, Node *node, ResolverSco
 			return nullptr;
 		}
 
-		if (!type_eq(expectedType->desc.array.elemType, elemType)) {
-			resolverError(node, filePath, "slice element type mismatch");
-			return nullptr;
+		if (!type_isAnyArray(arg0Type)) {
+			if (!type_eq(expectedType->desc.array.elemType, elemType)) {
+				resolverError(node, filePath, "slice element type mismatch");
+				return nullptr;
+			}
 		}
 		elemType = expectedType->desc.array.elemType;
 	}
@@ -790,6 +868,9 @@ static Type *resolveAccess(Resolver *resolver, Node *node, ResolverScope *scope,
 	Type *fromType = resolveExpression(resolver, node->access.from, scope, nullptr, filePath);
 	if (!fromType)
 		return nullptr;
+
+	node->isLValue = node->access.from->isLValue;
+	node->isMutable = node->access.from->isMutable;
 
 	switch (node->access.kind) {
 		case (NODEACCESS_DYN_INDEX):
@@ -957,17 +1038,39 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 			}
 
 			dynlist_forEach(callerType->desc.fn.argTypes, it) {
-				Type *argExpectedType = *it.elem; 
+				TypeDescMutable *argExpectedType = it.elem; 
 				Node **argNodePtr = &node->call.args[it.idx];
-				Type *argType = resolveExpression(resolver, *argNodePtr, scope, argExpectedType, filePath);
+				Type *argType = resolveExpression(resolver, *argNodePtr, scope, argExpectedType->type, filePath);
 				if (!argType)
 					return nullptr;
 
-				if (!addCastIfNeeded(resolver, argNodePtr, argType, argExpectedType, filePath))
+				if (argExpectedType->type->kind == TYPE_REF) {
+					Type *refType = argExpectedType->type->desc.ref.type;
+
+					if (!(*argNodePtr)->isLValue) {
+						resolverError(*argNodePtr, filePath, "reference argument must be an lvalue");
+						return nullptr;
+					}
+
+					if (!type_eq(argType, refType)) {
+						resolverError(*argNodePtr, filePath, "reference argument type mismatch");
+						return nullptr;
+					}
+
+					if (!(*argNodePtr)->isMutable && argExpectedType->isMutable) {
+						resolverError(*argNodePtr, filePath, "reference is immutable");
+						return nullptr;
+					}
+				}
+
+				else if (!addCastIfNeeded(resolver, argNodePtr, argType, argExpectedType->type, filePath))
 					return nullptr;
 			}
 
-			return callerType->desc.fn.retType;
+			TypeDescMutable *retType = &callerType->desc.fn.retType;
+			if (retType->type->kind == TYPE_REF)
+				node->isMutable = retType->isMutable;
+			return retType->type;
 
 		case (NODE_BINARY):
 			return resolveBinary(resolver, node, scope, filePath);
@@ -1017,6 +1120,14 @@ static Type *resolveExpression(Resolver *resolver, Node *node, ResolverScope *sc
 	Type *type = _resolveExpressionIntern(resolver, node, scope, expectedType, filePath);
 
 	node->solvedType = type;
+	if (!type)
+		return nullptr;
+
+	if (type->kind == TYPE_REF) {
+		node->isLValue = true;
+		return type->desc.ref.type;
+	}
+
 	return type;
 }
 
@@ -1073,7 +1184,24 @@ static bool resolveLet(Resolver *resolver, Node *node, ResolverScope *scope, con
 			}
 		}
 
-		if (!type_isAuto(letType)) {
+		if (letType->kind == TYPE_REF) {
+			if (!node->let.expr->isLValue) {
+				resolverError(node->let.expr, filePath, "reference initializer must be an lvalue");
+				return false;
+			}
+
+			if (!type_eq(letExprType, letType->desc.ref.type)) {
+				resolverError(node->let.expr, filePath, "reference initializer type mistmatch");
+				return false;
+			}
+
+			if (node->let.isMutable && !node->let.expr->isMutable) {
+				resolverError(node->let.expr, filePath, "referencing an immutable value");
+				return false;
+			}
+		}
+
+		else if (!type_isAuto(letType)) {
 			if (!addCastIfNeeded(resolver, &node->let.expr, letExprType, letType, filePath))
 				return false;
 		}
@@ -1085,13 +1213,13 @@ static bool resolveLet(Resolver *resolver, Node *node, ResolverScope *scope, con
 		return false;
 	}
 
-	if (!scopeAddSymbol(scope, node, node->let.name, letType, filePath))
+	if (!scopeAddSymbol(scope, node, node->let.name, node->let.isMutable, letType, filePath))
 		return false;
 	node->solvedType = letType;
 	return true;
 }
 
-static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scope, Type *expectedReturnType, const char *filePath) {
+static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scope, TypeDescMutable *expectedReturnType, const char *filePath) {
 	switch (node->kind) {
 		case (NODE_FN):
 			const bool fnIsMain = stringview_eq(node->fn.name, MAIN_SV);
@@ -1113,7 +1241,12 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 				}
 			}
 			
-			Type *fnType = type_function(allocator(resolver->arena), fnRetType);
+			Type *fnType = 
+				type_function(allocator(resolver->arena), 
+					&(TypeDescMutable){ 
+						fnRetType, 
+						node->fn.returnType->isMutable 
+					});
 			
 			ResolverScope *argScope = scopeCreate(resolver, scope);
 			dynlist_forEach(node->fn.args, it) {
@@ -1127,15 +1260,21 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 				}
 
 				current->solvedType = argType;
-				dynlist_pushBack(&fnType->desc.fn.argTypes, &argType);
-				if (!scopeAddSymbol(argScope, node, current->arg.name, argType, filePath))
+
+				bool argIsMut = current->isMutable;
+				dynlist_pushBack(&fnType->desc.fn.argTypes, 
+					(&(TypeDescMutable){ 
+						.type = argType, 
+						.isMutable = argIsMut 
+					}));
+				if (!scopeAddSymbol(argScope, node, current->arg.name, argIsMut, argType, filePath))
 					return false;
 			}
 
-			if (!scopeAddSymbol(scope, node, node->fn.name, fnType, filePath))
+			if (!scopeAddSymbol(scope, node, node->fn.name, false, fnType, filePath))
 				return false;
 			if (node->fn.block) {
-				if (!resolveStatement(resolver, node->fn.block, argScope, fnRetType, filePath))
+				if (!resolveStatement(resolver, node->fn.block, argScope, &fnType->desc.fn.retType, filePath))
 					return false;
 				if (type_isAuto(fnRetType))
 					fnRetType->kind = TYPE_VOID;
@@ -1212,7 +1351,7 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 
 		case (NODE_RETURN):
 			if (!node->ret.value) {
-				if (expectedReturnType->kind == TYPE_VOID)
+				if (expectedReturnType->type->kind == TYPE_VOID)
 					break ;
 				resolverError(node, filePath, "expected value on return statement");
 				return false;
@@ -1221,17 +1360,35 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 			Type *retExprType = 
 				resolveExpression(
 					resolver, node->ret.value, scope, 
-					type_isAuto(expectedReturnType) ? nullptr : expectedReturnType, 
+					type_isAuto(expectedReturnType->type) ? nullptr : expectedReturnType->type, 
 					filePath);
 			if (!retExprType)
 				return false;
 
-			if (!type_isAuto(expectedReturnType)) {
-				if (!addCastIfNeeded(resolver, &node->ret.value, retExprType, expectedReturnType, filePath))
+			if (!type_isAuto(expectedReturnType->type)) {
+				if (expectedReturnType->type->kind == TYPE_REF) {
+					if (!node->ret.value->isLValue) {
+						resolverError(node->ret.value, filePath, "can't return reference of an rvalue");
+						return false;
+					}
+
+					if (!node->ret.value->isMutable && expectedReturnType->isMutable) {
+						resolverError(node->ret.value, filePath, "expected mutable value");
+						return false;
+					}
+
+					if (!type_eq(retExprType, expectedReturnType->type->desc.ref.type)) {
+						resolverError(node->ret.value, filePath, "reference type mismatch");
+						return false;
+					}
+				}
+
+				else if (!addCastIfNeeded(resolver, &node->ret.value, retExprType, expectedReturnType->type, filePath))
 					return false;
 			}
 			else
-				*expectedReturnType = *retExprType;
+				*expectedReturnType->type = *retExprType;
+			node->solvedType = expectedReturnType->type;
 			break ;
 
 		default:

@@ -33,20 +33,25 @@ BindingPower bindingpower_infix(TokenKind kind) {
 		case (TOKEN_ASSIGN): return BP(1, 2);
 		
 		case (TOKEN_AND):
-		case (TOKEN_OR): return BP(4, 5);
+		case (TOKEN_OR): return BP(5, 6);
 
 		case (TOKEN_GR):
 		case (TOKEN_GE):
 		case (TOKEN_LR):
-		case (TOKEN_LE):
+		case (TOKEN_LE): return BP(10, 11);
 		case (TOKEN_EQ):
-		case (TOKEN_NE): return BP(6, 7);
+		case (TOKEN_NE): return BP(12, 13);
+
+		case (TOKEN_BAND):
+		case (TOKEN_BOR): return BP(15, 16);
 
 		case (TOKEN_ADD):
-		case (TOKEN_SUB): return BP(10, 11);
+		case (TOKEN_SUB): return BP(20, 21);
 		
 		case (TOKEN_STAR):
-		case (TOKEN_SLASH): return BP(20, 21);
+		case (TOKEN_SLASH): return BP(25, 26);
+
+		case (TOKEN_MODULO): return BP(30, 31);
 
 		default: return BP(0, 0);
 	}

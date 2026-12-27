@@ -1,0 +1,31 @@
+fn extern atoi(str: char[*]): i32
+
+fn refTest(mut a: i32&) {
+    if a % 2 {
+        a = 1
+    }
+
+    else {
+        a = 0
+    }
+}
+
+fn refCreate(): mut i32& {
+    let mut a: i32 = 5
+
+    return a
+}
+
+fn main(args: char[][]) {
+    if args.size() < 2 {
+        return 1
+    }
+    
+    let mut test = atoi(args[1])
+
+    refTest(test)
+
+    let testCreated = refCreate()
+    let _fn = refCreate
+    return test
+}

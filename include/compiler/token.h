@@ -9,6 +9,7 @@
 	X(VALUE, "value")
 
 #define _TOKEN_KEYWORD_LIST(X) \
+	X(MUT, "mut") \
 	X(TYPENAME, "typename") \
 	X(LOOP, "loop") \
 	X(BREAK, "break") \
@@ -35,6 +36,9 @@
 	X(EQ, "==") \
 	X(NE, "!=") \
 	X(NOT, "!") \
+	X(BAND, "&") \
+	X(BOR, "|") \
+	X(MODULO, "%") \
 	X(GR, ">") \
 	X(LR, "<") \
 	X(ASSIGN, "=") \

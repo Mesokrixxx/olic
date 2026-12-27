@@ -41,7 +41,7 @@ OBJ = $(SRC:.c=.o)
 CFLAGS += $(shell llvm-config --cflags)
 LDFLAGS += $(shell llvm-config --ldflags --libs)
 
-all: $(NAME) olicrt
+all: $(NAME)
 
 olicrt:
 	./olic olib/olicrt.oli -c -no-entry -release

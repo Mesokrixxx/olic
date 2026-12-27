@@ -356,8 +356,6 @@ static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath,
 			break ;
 
 		default:
-			lnode.token = consume(parser, lexer);
-
 			BindingPower bp = bindingpower_prefix(lnode.token->kind);
 			if (bp.right) {
 				Node rnode = { .allocator = parser->allocator };
@@ -529,21 +527,44 @@ static bool handleTypeFn(Parser *parser, const Lexer *lexer, Node *dst, const ch
 	if (!expect(parser, lexer, TOKEN_LPAREN, filePath))
 		return false;
 	
-	dst->type.fn.retType = handleType(parser, lexer, filePath);
-	if (!dst->type.fn.retType)
-		return false;
+	if (peek(parser, lexer) != TOKEN_RPAREN) {
+		bool isMut = false;
 
-	if (!expect(parser, lexer, TOKEN_RPAREN, filePath))
-		return false;
-	
+		if (peek(parser, lexer) == TOKEN_MUT) {
+			skip(parser);
+			isMut = true;
+		}
+		dst->type.fn.retType = handleType(parser, lexer, filePath);
+		if (!dst->type.fn.retType)
+			return false;
+		dst->type.fn.retType->isMutable = isMut;
+
+		if (!expect(parser, lexer, TOKEN_RPAREN, filePath))
+			return false;
+	}
+	else {
+		skip(parser);
+		dst->type.fn.retType = 
+			node_create(parser->allocator, NODE_TYPE);
+		dst->type.fn.retType->type.kind = NODETYPE_DIRECT;
+		dst->type.fn.retType->type.directName = STRINGVIEW("none");
+	}
+
 	if (!expect(parser, lexer, TOKEN_LPAREN, filePath))
 		return false;
 
 	if (peek(parser, lexer) != TOKEN_RPAREN) {
 		do {
+			bool isMut = false;
+			if (peek(parser, lexer) == TOKEN_MUT) {
+				isMut = true;
+				skip(parser);
+			}
+
 			Node *argType = handleType(parser, lexer, filePath);
 			if (!argType)
 				return false;
+			argType->isMutable = isMut;
 			dynlist_pushBack(&dst->type.fn.args, &argType);
 		} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
 		if (!expect(parser, lexer, TOKEN_RPAREN, filePath))
@@ -657,6 +678,17 @@ static bool _handleType(Parser *parser, const Lexer *lexer, Node *dst, const cha
 
 	if (tok)
 		dst->token = tok;
+
+	if (peek(parser, lexer) == TOKEN_BAND) {
+		skip(parser);
+		
+		Node *node = node_create(parser->allocator, NODE_INVALID);
+		*node = *dst;
+
+		dst->type.kind = NODETYPE_REF;
+		dst->type.ref.type = node;
+	}
+	
 	return true;
 }
 
@@ -958,11 +990,20 @@ end:;
 
 static bool handleLet(Parser *parser, const Lexer *lexer, Node *block, const char *filePath) {
 	const Token *tok = consume(parser, lexer);
+
+	bool isMutable = false;
 	switch (tok->kind) {
+		case (TOKEN_MUT):
+			isMutable = true;
+			tok = expect(parser, lexer, TOKEN_IDENT, filePath);
+			if (!tok)
+				return false;
+
 		case (TOKEN_IDENT):
 			Node *varNode = node_create(parser->allocator, NODE_LET);
 
 			varNode->token = tok;
+			varNode->let.isMutable = isMutable;
 			varNode->let.name = tok->ident;
 			if (peek(parser, lexer) == TOKEN_COLON) {
 				skip(parser);
@@ -1183,6 +1224,11 @@ static Node *handleBlock(Parser *parser, const Lexer *lexer, const char *filePat
 static Node *handleFnArg(Parser *parser, const Lexer *lexer, const char *filePath) {
 	Node *node = node_create(parser->allocator, NODE_ARG);
 
+	if (peek(parser, lexer) == TOKEN_MUT) {
+		skip(parser);
+		node->isMutable = true;
+	}
+
 	const Token *tok = expect(parser, lexer, TOKEN_IDENT, filePath);
 	if (!tok) {
 		node_destroy(node);
@@ -1246,11 +1292,19 @@ static Node *handleFn(Parser *parser, const Lexer *lexer, const char *filePath) 
 
 	if (peek(parser, lexer) == TOKEN_COLON) {
 		skip(parser);
+		
+		bool isMut = false;
+		if (peek(parser, lexer) == TOKEN_MUT) {
+			skip(parser);
+			isMut = true;
+		}
+
 		node->fn.returnType = handleType(parser, lexer, filePath);
 		if (!node->fn.returnType) {
 			node_destroy(node);
 			return nullptr;
 		}
+		node->fn.returnType->isMutable = isMut;
 	}
 	else {
 		if (node->fn.isExtern) {

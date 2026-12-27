@@ -44,7 +44,8 @@ void node_dump(const Node *node) {
 				if (it.idx + 1 < it.end)
 					print(", ");
 			}
-			print("): ");
+			print("): {}",
+				node->isMutable ? "mut " : "");
 			node_dump(node->fn.returnType);
 			print(" ");
 			if (node->fn.block)
@@ -57,7 +58,8 @@ void node_dump(const Node *node) {
 			break ;
 
 		case (NODE_ARG):
-			print("{}: ", node->arg.name);
+			print("{}{}: ", 
+				node->isMutable ? "mut " : "", node->arg.name);
 			node_dump(node->arg.type);
 			break ;
 
@@ -81,7 +83,8 @@ void node_dump(const Node *node) {
 			break ;
 
 		case (NODE_LET):
-			print("let {}: ", node->let.name);
+			print("let {}{}: ", 
+				node->let.isMutable ? "mut " : "", node->let.name);
 			node_dump(node->let.type);
 			if (node->let.expr) {
 				print(" = ");
@@ -211,6 +214,10 @@ void node_dump(const Node *node) {
 			}
 
 			switch (node->type.kind) {
+				case (NODETYPE_VOID):
+					print("none");
+					break ;
+
 				case (NODETYPE_AUTO):
 					print("auto");
 					break ;
@@ -220,11 +227,15 @@ void node_dump(const Node *node) {
 					break ;
 
 				case (NODETYPE_FN):
-					print("fn(");
+					print("fn({}", node->type.fn.retType->isMutable ? "mut " : "");
 					node_dump(node->type.fn.retType);
 					print(")(");
 					dynlist_forEach(node->type.fn.args, it) {
-						node_dump(*it.elem);
+						Node *current = *it.elem;
+
+						if (current->isMutable)
+							print("mut ");
+						node_dump(current);
 						if (it.idx + 1 < it.end)
 							print(", ");
 					}
@@ -258,6 +269,11 @@ void node_dump(const Node *node) {
 							print(", ");
 					}
 					print(")", index * 4);
+					break ;
+
+				case (NODETYPE_REF):
+					node_dump(node->type.ref.type);
+					print("&");
 					break ;
 
 				default:
@@ -456,6 +472,7 @@ void node_destroyInner(Node *node) {
 					break ;
 
 				case (NODETYPE_ARRAY):
+				case (NODETYPE_ARRAY_RAW):
 					node_destroy(nodetype.array.elemType);
 					break ;
 
@@ -463,6 +480,16 @@ void node_destroyInner(Node *node) {
 					dynlist_forEach(nodetype.strct.members, it)
 						node_destroy(it.elem->type);
 					dynlist_destroy(nodetype.strct.members);
+					break ;
+
+				case (NODETYPE_TUPLE):
+					dynlist_forEach(nodetype.tuple.types, it)
+						node_destroy(*it.elem);
+					dynlist_destroy(nodetype.tuple.types);
+					break ;
+
+				case (NODETYPE_REF):
+					node_destroy(nodetype.ref.type);
 					break ;
 
 				default:

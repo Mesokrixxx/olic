@@ -10,16 +10,10 @@
 - enums & unions
 - object
 - function overloading
-- type aliasing
 - debug infos handling (handling -debug flag properly)
-- references
 - warnings (unused variables, wrong return type, etc)
 - wildcard should be usable everywhere (lets statement, function arg, etc)
 - runtime check with traps on array indexation with runtime defined size
 - constexpr / consteval equivalent
 - main wrapper call malloc, implement alloca builtin to alloc on the stack ? 
-
-UNFINISHED TESTS:
-- struct.oli
-- tuples.oli
-- builtins.oli
+- use any[*] to match C's void* (currently using u8[*]) 
