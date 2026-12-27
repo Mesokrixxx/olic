@@ -1190,10 +1190,14 @@ static bool resolveLet(Resolver *resolver, Node *node, ResolverScope *scope, con
 				return false;
 			}
 
-			if (!type_eq(letExprType, letType->desc.ref.type)) {
-				resolverError(node->let.expr, filePath, "reference initializer type mistmatch");
-				return false;
+			if (!type_isAuto(letType->desc.ref.type)) {
+				if (!type_eq(letExprType, letType->desc.ref.type)) {
+					resolverError(node->let.expr, filePath, "reference initializer type mistmatch");
+					return false;
+				}
 			}
+			else
+				*letType->desc.ref.type = *letExprType;
 
 			if (node->let.isMutable && !node->let.expr->isMutable) {
 				resolverError(node->let.expr, filePath, "referencing an immutable value");
@@ -1377,10 +1381,14 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 						return false;
 					}
 
-					if (!type_eq(retExprType, expectedReturnType->type->desc.ref.type)) {
-						resolverError(node->ret.value, filePath, "reference type mismatch");
-						return false;
+					if (!type_isAuto(expectedReturnType->type->desc.ref.type)) {
+						if (!type_eq(retExprType, expectedReturnType->type->desc.ref.type)) {
+							resolverError(node->ret.value, filePath, "reference type mismatch");
+							return false;
+						}
 					}
+					else
+						*expectedReturnType->type->desc.ref.type = *retExprType;
 				}
 
 				else if (!addCastIfNeeded(resolver, &node->ret.value, retExprType, expectedReturnType->type, filePath))

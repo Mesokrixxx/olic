@@ -682,11 +682,16 @@ static bool _handleType(Parser *parser, const Lexer *lexer, Node *dst, const cha
 	if (peek(parser, lexer) == TOKEN_BAND) {
 		skip(parser);
 		
-		Node *node = node_create(parser->allocator, NODE_INVALID);
+		Node *node = node_create(parser->allocator, NODE_TYPE);
 		*node = *dst;
 
-		dst->type.kind = NODETYPE_REF;
-		dst->type.ref.type = node;
+		dst->kind = NODE_TYPE;
+		dst->type = (NodeType){
+			.kind = NODETYPE_REF,
+			.ref = {
+				.type = node
+			}
+		};
 	}
 	
 	return true;
@@ -715,6 +720,11 @@ static bool handleLetStructMembers(Parser *parser, const Lexer *lexer, Node *blo
 
 		skipNewlines(parser, lexer);
 		
+		if (peek(parser, lexer) == TOKEN_MUT) {
+			skip(parser);
+			node->isMutable = true;
+		}
+
 		const Token *tok = expect(parser, lexer, TOKEN_IDENT, filePath);
 		if (!tok) {
 			node_destroy(node);
@@ -737,7 +747,22 @@ static bool handleLetStructMembers(Parser *parser, const Lexer *lexer, Node *blo
 		}
 		else
 			node->let.name = accessing;
-		node->let.type = nodeTypeAuto(parser);
+
+		Node *memberType;
+		if (peek(parser, lexer) == TOKEN_BAND) {
+			skip(parser);
+			memberType = node_create(parser->allocator, NODE_TYPE);
+			memberType->type = (NodeType){
+				.kind = NODETYPE_REF,
+				.ref = {
+					.type = nodeTypeAuto(parser),
+				}
+			};
+		}
+		else
+			memberType = nodeTypeAuto(parser);
+		
+		node->let.type = memberType;
 		dynlist_pushBack(&letNodes, &node);
 		dynlist_pushBack(&memberNames, &accessing);
 	} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));

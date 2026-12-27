@@ -24,9 +24,14 @@ fn main() {
         x: 69
     }
 
-	let test: { x, y } = {
-		4, 5
-	}
+    let mut test: { x, y } = {
+        4, 5
+    }
+
+    let mut testXRef: typeof(test.x)& = test.x
+    let { mut x } = test
+    let { mut x : xRef& } = test
+    let { x : constXRef& } = test
 
     let struct3: { x, y } = {
         ...test, // only work with variable 
