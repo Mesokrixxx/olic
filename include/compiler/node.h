@@ -190,11 +190,13 @@ typedef struct {
 
 typedef struct {
 	enum {
-		NODEREST_INDEX,
+		NODEREST_FIX_INDEX,
+		NODEREST_DYN_INDEX
 	} kind;
 	Node *from;
 	union {
-		struct { u64 before; u64 after; } indexs;
+		struct { u64 before; u64 after; } fixIndexs;
+		struct { Node *start, *end; } dynIndex;		
 	};
 } NodeRest;
 

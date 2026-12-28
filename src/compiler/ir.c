@@ -650,12 +650,12 @@ static LLVMValueRef accessTranslate(IRContext *ctx, const Node *node, IRScope *s
 	}
 }
 
-static LLVMValueRef restIndexTranslate(IRContext *ctx, const Node *node, IRScope *scope) {
+static LLVMValueRef restFixIndexTranslate(IRContext *ctx, const Node *node, IRScope *scope) {
 	LLVMValueRef from = node_translate(ctx, node->rest.from, scope, false);
 	Type *fromType = node->rest.from->solvedType;
 
-	u64 before = node->rest.indexs.before;
-	u64 after = node->rest.indexs.after;
+	u64 before = node->rest.fixIndexs.before;
+	u64 after = node->rest.fixIndexs.after;
 
 	switch (node->solvedType->kind) {
 		case (TYPE_TUPLE):
@@ -685,10 +685,41 @@ static LLVMValueRef restIndexTranslate(IRContext *ctx, const Node *node, IRScope
 	}
 }
 
+static LLVMValueRef restDynIndexTranslate(IRContext *ctx, const Node *node, IRScope *scope) {
+	LLVMValueRef from = node_translate(ctx, node->rest.from, scope, false);
+	Type *fromType = node->rest.from->solvedType;
+
+	Node *startNode = node->rest.dynIndex.start;
+	Node *endNode = node->rest.dynIndex.end;
+
+	switch (fromType->kind) {
+		case (TYPE_ARRAY):
+			LLVMValueRef data = LLVMBuildExtractValue(ctx->builder, from, 0, "arr.data");
+			LLVMTypeRef elemType = typeGetRef(ctx, fromType->desc.array.elemType);
+			
+			LLVMValueRef start = startNode 
+				? node_translate(ctx, startNode, scope, false) 
+				: LLVMConstInt(typeGetPrimitiveRef(ctx, ANY_U64), 0, false);
+			LLVMValueRef end = endNode
+				? node_translate(ctx, endNode, scope, false)
+				: LLVMBuildExtractValue(ctx->builder, from, 1, "arr.len");
+
+			LLVMValueRef newData = LLVMBuildInBoundsGEP2(ctx->builder, elemType, data, &start, 1, "rest.data");
+			LLVMValueRef newLen = LLVMBuildSub(ctx->builder, end, start, "rest.len");
+			return fatPointerBuild(ctx, node->solvedType, newData, newLen);
+
+		default:
+			unreachable();
+	}
+}
+
 static LLVMValueRef restTranslate(IRContext *ctx, const Node *node, IRScope *scope) {
 	switch (node->rest.kind) {
-		case (NODEREST_INDEX):
-			return restIndexTranslate(ctx, node, scope);
+		case (NODEREST_FIX_INDEX):
+			return restFixIndexTranslate(ctx, node, scope);
+
+		case (NODEREST_DYN_INDEX):
+			return restDynIndexTranslate(ctx, node, scope);
 
 		default:
 			unreachable();

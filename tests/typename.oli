@@ -11,7 +11,7 @@ fn main() {
     } as Rect
 
     let tmp: Rect = {
-        ...test
+        ..test
     }
 
     let test2: int = tmp.top_left.y

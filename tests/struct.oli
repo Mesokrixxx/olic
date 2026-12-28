@@ -34,7 +34,7 @@ fn main() {
     let { x : constXRef& } = test
 
     let struct3: { x, y } = {
-        ...test, // only work with variable 
+        ..test, // only work with variable 
     }
 
     // { testX } = struct3

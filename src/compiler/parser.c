@@ -53,7 +53,7 @@ static bool isOpEndOfExpr(TokenKind op) {
 		op == TOKEN_EOF || op == TOKEN_NEWLINE 
 		|| op == TOKEN_RPAREN || op == TOKEN_COMMA
 		|| op == TOKEN_RCBRACKET || op == TOKEN_LCBRACKET
-		|| op == TOKEN_RBRACKET;
+		|| op == TOKEN_RBRACKET || op == TOKEN_VARIADIC;
 }
 
 static bool isTokenEndOfStatement(TokenKind kind) {
@@ -112,9 +112,63 @@ static bool parseRunary(Parser *parser, const Lexer *lexer, Node *dest, const ch
 				.from = fromLCB,
 			};
 
-			dest->access.dynIndex = handleExpression(parser, lexer, filePath);
-			if (!dest->access.dynIndex)
-				return false;
+			Node *index; 
+			if (peek(parser, lexer) == TOKEN_VARIADIC) {
+				skip(parser);
+				
+				index = handleExpression(parser, lexer, filePath);
+				if (!index)
+					return false;
+				
+				dest->kind = NODE_REST;
+				dest->rest = (NodeRest){
+					.kind = NODEREST_DYN_INDEX,
+					.from = fromLCB,
+					.dynIndex = {
+						.end = index,
+					}
+				};
+			}
+
+			else {
+				index = handleExpression(parser, lexer, filePath);
+				if (!index)
+					return false;
+			}
+
+			if (peek(parser, lexer) == TOKEN_VARIADIC) {
+				tok = consume(parser, lexer);
+				if (dest->kind == NODE_REST) {
+					parserError(tok, filePath, "variadic is only allowed once in array slice");
+					return false;
+				}
+				
+				dest->kind = NODE_REST;
+				dest->rest = (NodeRest){
+					.kind = NODEREST_DYN_INDEX,
+					.from = fromLCB,
+					.dynIndex = {
+						.start = index,
+					}
+				};
+
+				if (peek(parser, lexer) != TOKEN_RBRACKET) {
+					Node *rindex = handleExpression(parser, lexer, filePath);
+					if (!rindex)
+						return false;
+
+					dest->rest.dynIndex.end = rindex;					
+				}
+
+				else {
+					skip(parser);
+					break ;
+				}
+			}
+
+			else if (dest->kind != NODE_REST)
+				dest->access.dynIndex = index;
+
 			if (!expect(parser, lexer, TOKEN_RBRACKET, filePath))
 				return false;
 			break ;
@@ -971,8 +1025,8 @@ static bool handleLetTuple(Parser *parser, const Lexer *lexer, Node *block, cons
 			node->target->let.expr->token = node->target->token;
 			node->target->let.expr->rest = (NodeRest){
 				.from = fromVar,
-				.kind = NODEREST_INDEX,
-				.indexs = {
+				.kind = NODEREST_FIX_INDEX,
+				.fixIndexs = {
 					.before = before,
 					.after = after,
 				}

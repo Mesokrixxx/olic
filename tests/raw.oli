@@ -12,7 +12,7 @@ fn main() {
         i++
     }
 
-    let newStr = slice(ptr, helloWorld.size())
+    let newStr = ptr[..helloWorld.size()]
 
     write(1, newStr, newStr.size())
     free(ptr)

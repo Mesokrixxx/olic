@@ -11,20 +11,20 @@ fn main() {
     let (z, w) = (x, 50.0) 
 
     let (a, _, b) = tmp()
-    let (first, ...) = tmp()
-    let (..., last) = tmp()
+    let (first, ..) = tmp()
+    let (.., last) = tmp()
 
-    let (_, ..., _, _) = tmp()
+    let (_, .., _, _) = tmp()
 
     let array = [1, 2, 3, 4, 5, 6]
-    let (head, ...tailArray) = array
-    let (..., tail) = array
-    let (...headArray, _) = array
+    let (head, ..tailArray) = array
+    let (.., tail) = array
+    let (..headArray, _) = array
 
-    let (_, ...tailTuple) = tmp()
+    let (_, ..tailTuple) = tmp()
 
     let tmp = [1, 2, 3]
-    let (_, _, ...test) = tmp
+    let (_, _, ..test) = tmp
 
     // (first, _, last) = tmp()
 

@@ -323,7 +323,7 @@ void node_dump(const Node *node) {
 						if (it.elem->memberName.len)
 							print("{}: ", it.elem->memberName);
 						else if (it.elem->isSpread)
-							print("...");
+							print("..");
 						node_dump(it.elem->value);
 						if (it.idx + 1 != it.end)
 							print(", ");
@@ -349,8 +349,20 @@ void node_dump(const Node *node) {
 		case (NODE_REST):
 			node_dump(node->rest.from);
 			switch (node->rest.kind) {
-				case (NODEREST_INDEX):
-					print("[{}...{}]", node->rest.indexs.before, node->rest.indexs.after);
+				case (NODEREST_FIX_INDEX):
+					print("[{}..{}]",
+						node->rest.fixIndexs.before, 
+						node->rest.fixIndexs.after);
+					break ;
+
+				case (NODEREST_DYN_INDEX):
+					print("[");
+					if (node->rest.dynIndex.start)
+						node_dump(node->rest.dynIndex.start);
+					print("..");
+					if (node->rest.dynIndex.end)
+						node_dump(node->rest.dynIndex.end);
+					print("]");
 					break ;
 
 				default:

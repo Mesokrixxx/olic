@@ -948,13 +948,13 @@ static Type *resolveAccess(Resolver *resolver, Node *node, ResolverScope *scope,
 	}
 }
 
-static Type *resolveRestIndexs(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
+static Type *resolveRestFixIndexs(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
 	Type *fromType = resolveExpression(resolver, node->rest.from, scope, nullptr, filePath);
 	if (!fromType)
 		return nullptr;
 	
-	u64 before = node->rest.indexs.before;
-	u64 after = node->rest.indexs.after;
+	u64 before = node->rest.fixIndexs.before;
+	u64 after = node->rest.fixIndexs.after;
 
 	switch (fromType->kind) {
 		case (TYPE_TUPLE):
@@ -988,10 +988,49 @@ static Type *resolveRestIndexs(Resolver *resolver, Node *node, ResolverScope *sc
 	}
 }
 
+static Type *resolveRestDynIndexs(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
+	Type *fromType = resolveExpression(resolver, node->rest.from, scope, nullptr, filePath);
+	if (!fromType)
+		return nullptr;
+
+	Type *typeU64 = resolver->primitiveTypes[ANY_U64];
+	
+	Node *startNode = node->rest.dynIndex.start;
+	Node *endNode = node->rest.dynIndex.end;
+
+	if (startNode) {
+		Type *start = resolveExpression(resolver, startNode, scope, typeU64, filePath);
+		if (!start)
+			return nullptr;
+		if (!addCastIfNeeded(resolver, &startNode, start, typeU64, filePath))
+			return nullptr;
+	}
+		
+	if (endNode) {
+		Type *end = resolveExpression(resolver, endNode, scope, typeU64, filePath);
+		if (!end)
+			return nullptr;
+		if (!addCastIfNeeded(resolver, &endNode, end, typeU64, filePath))
+			return nullptr;
+	}
+
+	switch (fromType->kind) {
+		case (TYPE_ARRAY):
+			return type_array(allocator(resolver->arena), fromType->desc.array.elemType, false, 0);
+
+		default:
+			resolverError(node, filePath, "slicing on unsupported value");
+			return nullptr;
+	}
+}
+
 static Type *resolveRest(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
 	switch (node->rest.kind) {
-		case (NODEREST_INDEX):
-			return resolveRestIndexs(resolver, node, scope, filePath);
+		case (NODEREST_FIX_INDEX):
+			return resolveRestFixIndexs(resolver, node, scope, filePath);
+
+		case (NODEREST_DYN_INDEX):
+			return resolveRestDynIndexs(resolver, node, scope, filePath);
 
 		default:
 			unreachable();
