@@ -694,22 +694,93 @@ static bool handleTypeTuple(Parser *parser, const Lexer *lexer, Node *dst, const
 	return true;
 }
 
+static bool handleTypeEnum(Parser *parser, const Lexer *lexer, Node *dst, const char *filePath) {
+	Dynlist(NodeTypeEnumMember) members;
+	dynlist_init(parser->allocator, &members);
+
+	dst->type = (NodeType){
+		.kind = NODETYPE_ENUM,
+		.enm = {
+			.members = members,
+		}
+	};
+
+	Node *membersType;
+	if (peek(parser, lexer) == TOKEN_COLON) {
+		skip(parser);
+		
+		membersType = handleType(parser, lexer, filePath);
+		if (!membersType)
+			return false;
+	}
+	else
+		membersType = nodeTypeAuto(parser);
+	dst->type.enm.membersType = membersType;
+
+	if (!expect(parser, lexer, TOKEN_LCBRACKET, filePath))
+		return false;
+
+	Any lastInt = any(0);
+	do {
+		NodeTypeEnumMember member = { 0 };
+
+		const Token *tok = expect(parser, lexer, TOKEN_IDENT, filePath);
+		if (!tok)
+			return false;
+
+		member.name = tok->ident;
+		if (peek(parser, lexer) == TOKEN_ASSIGN) {
+			skip(parser);
+			
+			member.value = handleExpression(parser, lexer, filePath);
+			if (!member.value)
+				return false;
+
+			if (member.value->kind != NODE_VALUE 
+					|| member.value->value.kind != NODEVALUE_DIRECT
+					|| !any_isInteger(member.value->value.direct)) {
+				parserError(member.value->token, filePath, "enum member value isn't a constant integer");
+				return false;
+			}
+
+			Any valAny = member.value->value.direct;
+
+			lastInt = any(any_isSignedInt(valAny) ? valAny.signedInt + 1 : valAny.unsignedInt + 1);
+		}
+
+		else {
+			member.value = node_create(parser->allocator, NODE_VALUE);
+			member.value->value.kind = NODEVALUE_DIRECT;
+			member.value->value.direct = 
+				any(any_isSignedInt(lastInt) 
+					? lastInt.signedInt++ 
+					: lastInt.unsignedInt++);
+		}
+
+		member.value->value.direct.kind = 
+			any_numberSmallestType(member.value->value.direct);
+		dynlist_pushBack(&dst->type.enm.members, &member);
+	} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
+
+	if (!expect(parser ,lexer, TOKEN_RCBRACKET, filePath))
+		return false;
+	return true;
+}
+
 static bool _handleType(Parser *parser, const Lexer *lexer, Node *dst, const char *filePath) {
 	bool isUnion = false;
 
 	const Token *tok = nullptr;
 	switch (peek(parser, lexer)) {
 		case (TOKEN_IDENT):
-			if (!handleTypeDirectOrArray(parser, lexer, dst, filePath)) {
+			if (!handleTypeDirectOrArray(parser, lexer, dst, filePath))
 				return false;
-			}
 			break ;
 
 		case (TOKEN_FN):
 			tok = consume(parser, lexer);
-			if (!handleTypeFn(parser, lexer, dst, filePath)) {
+			if (!handleTypeFn(parser, lexer, dst, filePath))
 				return false;
-			}
 			break ;
 
 		case (TOKEN_UNION):
@@ -722,17 +793,21 @@ static bool _handleType(Parser *parser, const Lexer *lexer, Node *dst, const cha
 
 		case (TOKEN_LCBRACKET):
 			tok = consume(parser, lexer);
-			if (!handleTypeStruct(parser, lexer, dst, filePath)) {
+			if (!handleTypeStruct(parser, lexer, dst, filePath))
 				return false;
-			}
 			dst->type.strct.isUnion = isUnion;
 			break ;
 
 		case (TOKEN_LPAREN):
 			tok = consume(parser, lexer);
-			if (!handleTypeTuple(parser, lexer, dst, filePath)) {
+			if (!handleTypeTuple(parser, lexer, dst, filePath))
 				return false;
-			}
+			break ;
+
+		case (TOKEN_ENUM):
+			tok = consume(parser, lexer);
+			if (!handleTypeEnum(parser, lexer, dst, filePath))
+				return false;
 			break ;
 
 		default:

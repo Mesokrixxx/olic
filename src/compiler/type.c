@@ -4,7 +4,7 @@
 
 static bool primitiveIsNumber(const Type *t) {
 	Any tmp = { 
-		.kind = t->desc.primitive 
+		.kind = t->desc.primitive.type 
 	};
 
 	return any_isNumber(tmp) || tmp.kind == ANY_CHAR || tmp.kind == ANY_BOOL;
@@ -39,7 +39,7 @@ Type *type_create(Allocator *allocator, TypeKind kind) {
 Type *type_primitive(Allocator *allocator, AnyKind primitive) {
 	Type *type = 
 		type_create(allocator, TYPE_PRIMITIVE);
-	type->desc.primitive = primitive;
+	type->desc.primitive.type = primitive;
 	return type;
 }
 
@@ -78,7 +78,7 @@ Type *type_struct(Allocator *allocator, bool isUnion) {
 bool type_isAnyArray(const Type *t) {
 	return t->kind == TYPE_ARRAY_RAW 
 		&& t->desc.array.elemType->kind == TYPE_PRIMITIVE 
-		&& t->desc.array.elemType->desc.primitive == ANY_U8;
+		&& t->desc.array.elemType->desc.primitive.type == ANY_U8;
 }
 
 bool type_structAddMember(Type *dest, Type *member, StringView name) {
@@ -116,7 +116,7 @@ void type_tupleAddMember(Type *dest, const Type *t) {
 bool type_isSigned(const Type *t) {
 	switch (t->kind) {
 		case (TYPE_PRIMITIVE):
-			return any_isSignedInt((Any){ .kind = t->desc.primitive });
+			return any_isSignedInt((Any){ .kind = t->desc.primitive.type });
 
 		default:
 			return false;
@@ -126,7 +126,7 @@ bool type_isSigned(const Type *t) {
 bool type_isInteger(const Type *t) {
 	switch (t->kind) {
 		case (TYPE_PRIMITIVE):
-			return any_isInteger((Any){ .kind = t->desc.primitive });
+			return any_isInteger((Any){ .kind = t->desc.primitive.type });
 
 		default:
 			return false;
@@ -136,7 +136,7 @@ bool type_isInteger(const Type *t) {
 bool type_isDecimal(const Type *t) {
 	switch (t->kind) {
 		case (TYPE_PRIMITIVE):
-			return any_isDecimal((Any){ .kind = t->desc.primitive });
+			return any_isDecimal((Any){ .kind = t->desc.primitive.type });
 
 		default:
 			return false;
@@ -152,7 +152,9 @@ bool type_eq(const Type *t1, const Type *t2) {
 		return false;
 	switch (t1->kind) {
 		case (TYPE_PRIMITIVE):
-			return t1->desc.primitive == t2->desc.primitive;
+			if (t1->desc.primitive.enumId || t2->desc.primitive.type)
+				return t1->desc.primitive.enumId == t2->desc.primitive.enumId;
+			return t1->desc.primitive.type == t2->desc.primitive.type;
 
 		case (TYPE_FUNCTION):
 			if (dynlist_size(t1->desc.fn.argTypes) != dynlist_size(t2->desc.fn.argTypes))
@@ -232,12 +234,15 @@ bool type_eq(const Type *t1, const Type *t2) {
 static bool rawArrayMatchArray(const Type *arrayElemType, const Type *rawArray) {
 	return rawArray->desc.array.elemType == arrayElemType 
 		|| (rawArray->desc.array.elemType->kind == TYPE_PRIMITIVE 
-			&& rawArray->desc.array.elemType->desc.primitive == ANY_U8);
+			&& rawArray->desc.array.elemType->desc.primitive.type == ANY_U8);
 }
 
 bool type_castable(const Type *t1, const Type *t2) {
-	if (t1->kind == TYPE_PRIMITIVE && t2->kind == TYPE_PRIMITIVE)
+	if (t1->kind == TYPE_PRIMITIVE && t2->kind == TYPE_PRIMITIVE) {
+		if (t2->desc.primitive.enumId)
+			return type_eq(t1, t2);
 		return primitiveIsNumber(t1) && primitiveIsNumber(t2);
+	}
 
 	if ((t1->kind == TYPE_ARRAY || t1->kind == TYPE_ARRAY_RAW) 
 			&& t2->kind == TYPE_ARRAY_RAW && rawArrayMatchArray(t1->desc.array.elemType, t2)) {	
@@ -259,11 +264,23 @@ Type *type_common(Type *t1, Type *t2) {
 	if (t1->kind != TYPE_PRIMITIVE || t2->kind != TYPE_PRIMITIVE)
 		return nullptr;
 
+	u64 t1EId = t1->desc.primitive.enumId;
+	u64 t2EId = t2->desc.primitive.enumId;
+	if (t1EId || t2EId) {
+		if (t1EId && t2EId)
+			return nullptr;
+		
+		Type *enm = t1EId ? t1 : t2;
+		Type *other = t1EId ? t2 : t1;
+		Type *under = type_primitive(enm->allocator, enm->desc.primitive.type);
+		return type_common(under, other);
+	}
+
 	if (!primitiveIsNumber(t1) || !primitiveIsNumber(t2))
 		return nullptr;
 
-	Any a1 = (Any){ .kind = t1->desc.primitive };
-	Any a2 = (Any){ .kind = t2->desc.primitive };
+	Any a1 = (Any){ .kind = t1->desc.primitive.type };
+	Any a2 = (Any){ .kind = t2->desc.primitive.type };
 	
 	u64 w1 = any_numberBitWidth(a1);
 	u64 w2 = any_numberBitWidth(a2);
@@ -299,7 +316,11 @@ void type_dump(const Type *t) {
 			break ;
 
 		case (TYPE_PRIMITIVE):
-			print("{}", any_kindSV((Any){ .kind = t->desc.primitive }));
+			StringView kindSv = any_kindSV((Any){ .kind = t->desc.primitive.type });
+			if (t->desc.primitive.enumId)
+				print("enum<{}>", kindSv);
+			else
+				print("{}", kindSv);
 			break ;
 
 		case (TYPE_FUNCTION):

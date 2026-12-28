@@ -141,6 +141,11 @@ typedef struct {
 } NodeTypeStructMember;
 
 typedef struct {
+	StringView name;
+	Node *value;
+} NodeTypeEnumMember;
+
+typedef struct {
 	enum {
 		NODETYPE_VOID,
 		NODETYPE_AUTO,
@@ -151,6 +156,7 @@ typedef struct {
 		NODETYPE_STRUCT,
 		NODETYPE_TUPLE,
 		NODETYPE_REF,
+		NODETYPE_ENUM,
 	} kind;
 	union {
 		StringView directName;
@@ -159,6 +165,7 @@ typedef struct {
 		struct { bool isUnion; Dynlist(NodeTypeStructMember) members; } strct;
 		struct { Dynlist(Node *) types; } tuple;
 		struct { Node *type; } ref;
+		struct { Node *membersType; Dynlist(NodeTypeEnumMember) members; } enm;
 	};
 } NodeType;
 

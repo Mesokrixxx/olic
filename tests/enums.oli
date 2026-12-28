@@ -1,7 +1,7 @@
-typename enumTest : enum { ENUM_0, ENUM_1, ENUM_2 }
+typename enumTest : enum : u8 { ENUM_0, ENUM_1, ENUM_2 }
 
 fn main() {
-	let en : enumTest = ENUM_2
+    let en : enumTest = ENUM_0
 
-	return en
+    return en
 }

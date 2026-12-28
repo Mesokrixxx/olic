@@ -276,6 +276,19 @@ void node_dump(const Node *node) {
 					print("&");
 					break ;
 
+				case (NODETYPE_ENUM):
+					print("enum : ");
+					node_dump(node->type.enm.membersType);
+					print(" { ");
+					dynlist_forEach(node->type.enm.members, it) {
+						print("{} = ", it.elem->name);
+						node_dump(it.elem->value);
+						if (it.idx + 1 != it.end)
+							print(", ");
+					}
+					print(" }");
+					break ;
+
 				default:
 					unreachable();
 			}
@@ -502,6 +515,13 @@ void node_destroyInner(Node *node) {
 
 				case (NODETYPE_REF):
 					node_destroy(nodetype.ref.type);
+					break ;
+
+				case (NODETYPE_ENUM):
+					node_destroy(nodetype.enm.membersType);
+					dynlist_forEach(nodetype.enm.members, it)
+						node_destroy(it.elem->value);
+					dynlist_destroy(nodetype.enm.members);
 					break ;
 
 				default:

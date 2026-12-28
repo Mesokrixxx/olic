@@ -118,7 +118,7 @@ static LLVMTypeRef typeGetUnion(IRContext *ctx, Type *type) {
 static LLVMTypeRef typeGetRef(IRContext *ctx, Type *type) {
 	switch (type->kind) {
 		case (TYPE_PRIMITIVE):
-			return typeGetPrimitiveRef(ctx, type->desc.primitive);
+			return typeGetPrimitiveRef(ctx, type->desc.primitive.type);
 
 		case (TYPE_FUNCTION):
 			LLVMTypeRef retType = typeGetStorageRef(ctx, type->desc.fn.retType.type);

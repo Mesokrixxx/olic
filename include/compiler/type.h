@@ -44,7 +44,7 @@ typedef struct {
 } TypeDescStruct;
 
 typedef union {
-	AnyKind primitive;
+	struct { u64 enumId; AnyKind type; } primitive;
 	struct { TypeDescMutable retType; Dynlist(TypeDescMutable) argTypes; } fn;
 	struct { Type *elemType; bool isSized; u64 size; } array;
 	struct { bool isUnion; u64 id; Dynlist(TypeDescStruct) members; } strct;

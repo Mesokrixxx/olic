@@ -19,6 +19,8 @@ typedef struct {
 	Type *type;
 	bool isMutable;
 	bool isType;
+	bool isConst;
+	Node *constantValue;
 } ResolverScopeValue;
 
 typedef struct resolverScope {
@@ -129,7 +131,7 @@ static void symbolPropagateMutLValue(Node *node, bool isMut) {
 	}
 }
 
-static Type *scopeGetSymbol(ResolverScope *scope, StringView name, Node *node, const char *filePath) {
+static ResolverScopeValue *scopeGetSymbol(ResolverScope *scope, StringView name, Node *node, const char *filePath) {
 	ResolverScopeValue *type = _scopeGetIntern(scope, name);
 
 	if (type) {
@@ -139,7 +141,7 @@ static Type *scopeGetSymbol(ResolverScope *scope, StringView name, Node *node, c
 			resolverError(node, filePath, "unexpected typename '{}'", name);
 			return nullptr;
 		}
-		return type->type;
+		return type;
 	}
 	resolverError(node, filePath, "undefined variable '{}'", name);
 	return nullptr;
@@ -177,6 +179,25 @@ static bool scopeAddSymbol(ResolverScope *scope, Node *node, StringView name, bo
 	return true;
 }
 
+static bool scopeAddConstSymbol(ResolverScope *scope, Node *node, StringView name, Node *value, Type *type, const char *filePath) {
+	ResolverScopeValue *rsval = map_get(scope->values, &name);
+	if (rsval) {
+		if (rsval->isType)
+			resolverError(node, filePath, "unexpected typename '{}'", name);
+		else
+			resolverError(node, filePath, "redefinition of symbol '{}'", name);
+		return false;
+	}
+
+	ResolverScopeValue val = {
+		.type = type,
+		.isConst = true,
+		.constantValue = value
+	};
+	map_insert(scope->values, &name, &val);
+	return true;
+}
+
 static bool scopeAddType(ResolverScope *scope, Node *node, StringView name, Type *type, const char *filePath) {
 	ResolverScopeValue *rsval = map_get(scope->values, &name);
 	if (rsval) {
@@ -196,6 +217,7 @@ static bool scopeAddType(ResolverScope *scope, Node *node, StringView name, Type
 }
 
 static Type *typeFromNode(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath);
+static Type *resolveExpression(Resolver *resolver, Node *node, ResolverScope *scope, Type *expectedType, const char *filePath);
 
 static Type *typeFromNodeType(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
 	NodeType nodetype = node->type;
@@ -269,6 +291,37 @@ static Type *typeFromNodeType(Resolver *resolver, Node *node, ResolverScope *sco
 			typeRef->desc.ref.type = typeFromNode(resolver, node->type.ref.type, scope, filePath);
 			return typeRef;
 
+		case (NODETYPE_ENUM):
+			static u64 enumId;
+
+			Type *typeEnum = typeFromNodeType(resolver, node->type.enm.membersType, scope, filePath);
+			if (!typeEnum)
+				return nullptr;
+			if (type_isAuto(typeEnum)) {
+				u64 enumSize = dynlist_size(node->type.enm.members);
+
+				typeEnum = resolveExpression(resolver, 
+					&node->type.enm.membersType[0], scope, nullptr, filePath);
+				for (u64 i = 1; i < enumSize; i++) {
+					typeEnum = type_common(typeEnum,
+						resolveExpression(resolver, node->type.enm.members[i].value,
+							scope, nullptr, filePath));
+					
+					assert(typeEnum, "panic");
+				}
+			}
+
+			typeEnum = type_primitive(allocator(resolver->arena), typeEnum->desc.primitive.type);
+			typeEnum->desc.primitive.enumId = ++enumId;
+			
+			dynlist_forEach(node->type.enm.members, it) {
+				NodeTypeEnumMember *current = it.elem;
+
+				if (!scopeAddConstSymbol(scope, node, current->name, current->value, typeEnum, filePath))
+					return nullptr;
+			}
+			return typeEnum;
+
 		default:
 			unreachable();
 	}
@@ -340,9 +393,14 @@ static bool addCastIfNeeded(Resolver *resolver, Node **node, Type *src, Type *ta
 	if (type_eq(src, target))
 		return true;
 
+	if (target->desc.primitive.enumId) {
+		resolverError(*node, filePath, "value not part of enum");
+		return false;
+	}
+
 	if (expr->kind == NODE_VALUE && expr->value.kind == NODEVALUE_DIRECT 
 			&& target->kind == TYPE_PRIMITIVE) {
-		Any castedValue = any_numberCast(expr->value.direct, target->desc.primitive);
+		Any castedValue = any_numberCast(expr->value.direct, target->desc.primitive.type);
 		assert(castedValue.kind != ANY_UNKNOWN, "panic: {}: {}", 
 			any_kindSV(expr->value.direct), error_get());
 
@@ -376,8 +434,6 @@ static bool addCastIfNeeded(Resolver *resolver, Node **node, Type *src, Type *ta
 	*node = cast;
 	return true;
 }
-
-static Type *resolveExpression(Resolver *resolver, Node *node, ResolverScope *scope, Type *expectedType, const char *filePath);
 
 static Type *resolveBinary(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
 	Type *lbvalType = resolveExpression(resolver, node->binary.left, scope, nullptr, filePath);
@@ -1157,7 +1213,11 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 		case (NODE_VAR):
 			if (!compileOptions->noEntry && stringview_eq(node->var, MAIN_SV))
 				node->var = MAIN_CHANGEDNAME;
-			return scopeGetSymbol(scope, node->var, node, filePath);
+			
+			ResolverScopeValue *sym = scopeGetSymbol(scope, node->var, node, filePath);
+			if (sym->isConst)
+				*node = *sym->constantValue;
+			return sym->type;
 
 		case (NODE_VALUE):
 			return resolveValue(resolver, node, scope, expectedType, filePath);
