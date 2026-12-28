@@ -33,7 +33,7 @@ fn main() {
     let { mut x : xRef& } = test
     let { x : constXRef& } = test
 
-    let struct3: { x, y } = {
+    let mut struct3: { x, y } = {
         ..test, // only work with variable 
     }
 

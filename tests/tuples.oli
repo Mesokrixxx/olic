@@ -16,10 +16,10 @@ fn main() {
 
     let (_, .., _, _) = tmp()
 
-    let array = [1, 2, 3, 4, 5, 6]
-    let (head, ..tailArray) = array
-    let (.., tail) = array
-    let (..headArray, _) = array
+    let mut array = [1, 2, 3, 4, 5, 6]
+    let (head&, mut ..tailArray&) = array
+    let (.., tail&) = tailArray
+    let (mut ..headArray, _) = tailArray
 
     let (_, ..tailTuple) = tmp()
 

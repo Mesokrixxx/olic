@@ -64,6 +64,7 @@ typedef struct {
 	struct {
 		enum {
 			NODELET_PATTERN_TUPLE,
+			NODELET_PATTERN_STRUCT,
 		} kind;
 		struct {
 			struct { bool isVariadic; u64 before, after; } tuple;

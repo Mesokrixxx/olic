@@ -953,6 +953,9 @@ static Type *resolveRestFixIndexs(Resolver *resolver, Node *node, ResolverScope 
 	if (!fromType)
 		return nullptr;
 	
+	node->isLValue = node->rest.from->isLValue;
+	node->isMutable = node->rest.from->isMutable;
+
 	u64 before = node->rest.fixIndexs.before;
 	u64 after = node->rest.fixIndexs.after;
 
@@ -992,6 +995,9 @@ static Type *resolveRestDynIndexs(Resolver *resolver, Node *node, ResolverScope 
 	Type *fromType = resolveExpression(resolver, node->rest.from, scope, nullptr, filePath);
 	if (!fromType)
 		return nullptr;
+
+	node->isLValue = node->rest.from->isLValue;
+	node->isMutable = node->rest.from->isMutable;
 
 	Type *typeU64 = resolver->primitiveTypes[ANY_U64];
 	
@@ -1218,6 +1224,9 @@ static bool resolveLet(Resolver *resolver, Node *node, ResolverScope *scope, con
 						return false;
 					break ;
 
+				case (NODELET_PATTERN_STRUCT):
+					break ;
+
 				default:
 					unreachable();
 			}
@@ -1255,6 +1264,9 @@ static bool resolveLet(Resolver *resolver, Node *node, ResolverScope *scope, con
 		resolverError(node, filePath, "canno't infer type for new variable");
 		return false;
 	}
+
+	if (node->let.isPattern && node->let.expr)
+		node->let.isMutable = node->let.expr->isMutable;
 
 	if (!scopeAddSymbol(scope, node, node->let.name, node->let.isMutable, letType, filePath))
 		return false;

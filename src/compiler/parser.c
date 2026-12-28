@@ -776,7 +776,7 @@ static bool handleLetStructMembers(Parser *parser, const Lexer *lexer, Node *blo
 		
 		if (peek(parser, lexer) == TOKEN_MUT) {
 			skip(parser);
-			node->isMutable = true;
+			node->let.isMutable = true;
 		}
 
 		const Token *tok = expect(parser, lexer, TOKEN_IDENT, filePath);
@@ -842,6 +842,10 @@ static bool handleLetStructMembers(Parser *parser, const Lexer *lexer, Node *blo
 		.name = parserTmpVar(parser),
 		.type = nodeTypeAuto(parser),
 		.expr = expr,
+		.isPattern = true,
+		.pattern = {
+			.kind = NODELET_PATTERN_STRUCT,
+		}
 	};
 
 	dynlist_pushBack(&block->block.nodes, &storedExpr);
@@ -877,6 +881,8 @@ static bool handleLetTuple(Parser *parser, const Lexer *lexer, Node *block, cons
 		u64 idx;
 		bool afterVariadic;
 		bool isRest;
+		bool isMut;
+		bool isRef;
 	} TmpNode;
 	
 	Dynlist(TmpNode) letNodes;
@@ -888,7 +894,9 @@ static bool handleLetTuple(Parser *parser, const Lexer *lexer, Node *block, cons
 	bool seenVariadic = false;
 
 	bool ret = true;
-	do {		
+	do {
+		bool isMut = peek(parser, lexer) == TOKEN_MUT && skip(parser);
+
 		const Token *tok = consume(parser, lexer);
 		switch (tok->kind) {
 			case (TOKEN_VARIADIC):
@@ -904,10 +912,12 @@ static bool handleLetTuple(Parser *parser, const Lexer *lexer, Node *block, cons
 					Node *target = node_create(parser->allocator, NODE_LET);
 					target->token = tok;
 					target->let.name = tok->ident;
+					target->let.isMutable = isMut;
 
 					TmpNode restNode = {
 						.target = target,
 						.isRest = true,
+						.isRef = peek(parser, lexer) == TOKEN_BAND && skip(parser)
 					};
 					dynlist_pushBack(&letNodes, &restNode);
 				}
@@ -934,10 +944,12 @@ static bool handleLetTuple(Parser *parser, const Lexer *lexer, Node *block, cons
 			.target = node_create(parser->allocator, NODE_LET),
 			.idx = idx,
 			.afterVariadic = seenVariadic,
+			.isRef = peek(parser, lexer) == TOKEN_BAND && skip(parser),
 		};
 		
 		node.target->token = tok;
 		node.target->let.name = tok->ident;
+		node.target->let.isMutable = isMut;
 
 		dynlist_pushBack(&letNodes, &node);
 		
@@ -987,8 +999,21 @@ static bool handleLetTuple(Parser *parser, const Lexer *lexer, Node *block, cons
 		type->type.tuple.types = nullptr;
 	}
 	else {
-		dynlist_forEach(letNodes, it)
-			it.elem->target->let.type = nodeTypeAuto(parser);
+		dynlist_forEach(letNodes, it) {
+			TmpNode *current = it.elem;
+
+			if (current->isRef) {
+				current->target->let.type = node_create(parser->allocator, NODE_TYPE);
+				current->target->let.type->type = (NodeType){
+					.kind = NODETYPE_REF,
+					.ref = {
+						.type = nodeTypeAuto(parser),
+					}
+				};
+			}
+			else
+				current->target->let.type = nodeTypeAuto(parser);
+		}
 	}
 
 	if (peek(parser, lexer) != TOKEN_ASSIGN)
@@ -1008,7 +1033,7 @@ static bool handleLetTuple(Parser *parser, const Lexer *lexer, Node *block, cons
 		.name = parserTmpVar(parser),
 		.type = nodeTypeAuto(parser),
 		.expr = expr,
-		.isPattern = true,
+		.isPattern = true
 	};
 
 	dynlist_pushBack(&block->block.nodes, &storedExpr);

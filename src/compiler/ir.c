@@ -615,23 +615,33 @@ static LLVMValueRef accessTranslate(IRContext *ctx, const Node *node, IRScope *s
 
 		case (NODEACCESS_FIX_INDEX):
 			Type *fixIndexType = node->access.from->solvedType;
-			LLVMValueRef fixIndexFrom = 
-				node_translate(ctx, node->access.from, scope, false);
+			if (fixIndexType->kind == TYPE_REF)
+				fixIndexType = fixIndexType->desc.ref.type;
 			
 			switch (fixIndexType->kind) {
 				case (TYPE_TUPLE):
-					return 
-						LLVMBuildExtractValue(
-							ctx->builder, fixIndexFrom, 
-							node->access.fixIndex.index, "tuple.elem");
+					LLVMValueRef fixIndexFromTuple = node_translate(ctx, node->access.from, scope, needAddr);
+
+					if (needAddr) {
+						return LLVMBuildStructGEP2(
+							ctx->builder, typeGetRef(ctx, fixIndexType),
+							fixIndexFromTuple, node->access.fixIndex.index, "tuple.elem.ptr");
+					}
+
+					return LLVMBuildExtractValue(
+						ctx->builder, fixIndexFromTuple, 
+						node->access.fixIndex.index, "tuple.elem");
 
 				case (TYPE_ARRAY):
+					LLVMValueRef fixIndexFromArray = 
+						node_translate(ctx, node->access.from, scope, false);
+
 					LLVMTypeRef elemRef = typeGetRef(ctx, fixIndexType->desc.array.elemType);
-					LLVMValueRef data = LLVMBuildExtractValue(ctx->builder, fixIndexFrom, 0, "array.data");
+					LLVMValueRef data = LLVMBuildExtractValue(ctx->builder, fixIndexFromArray, 0, "array.data");
 					LLVMValueRef idx = LLVMConstInt(typeGetPrimitiveRef(ctx, ANY_U64), node->access.fixIndex.index, false);
 
 					if (node->access.fixIndex.fromEnd) {
-						LLVMValueRef len = LLVMBuildExtractValue(ctx->builder, fixIndexFrom, 1, "array.len");
+						LLVMValueRef len = LLVMBuildExtractValue(ctx->builder, fixIndexFromArray, 1, "array.len");
 						idx = LLVMBuildSub(ctx->builder, len, idx, "array.idx");
 						idx = LLVMBuildSub(ctx->builder, idx, LLVMConstInt(typeGetPrimitiveRef(ctx, ANY_U64), 1, false), "array.idx");
 					}
@@ -713,17 +723,28 @@ static LLVMValueRef restDynIndexTranslate(IRContext *ctx, const Node *node, IRSc
 	}
 }
 
-static LLVMValueRef restTranslate(IRContext *ctx, const Node *node, IRScope *scope) {
+static LLVMValueRef restTranslate(IRContext *ctx, const Node *node, IRScope *scope, bool needAddr) {
+	LLVMValueRef val;
 	switch (node->rest.kind) {
 		case (NODEREST_FIX_INDEX):
-			return restFixIndexTranslate(ctx, node, scope);
+			val = restFixIndexTranslate(ctx, node, scope);
+			break ;
 
 		case (NODEREST_DYN_INDEX):
-			return restDynIndexTranslate(ctx, node, scope);
+			val = restDynIndexTranslate(ctx, node, scope);
+			break ;
 
 		default:
 			unreachable();
 	}
+
+	if (needAddr) {
+		LLVMValueRef tmp = 
+			LLVMBuildAlloca(ctx->allocaBuilder, typeGetStorageRef(ctx, node->solvedType), "rest.tmp");
+		LLVMBuildStore(ctx->builder, val, tmp);
+		val = tmp;
+	}
+	return val;
 }
 
 static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *scope, bool needAddr) {
@@ -895,7 +916,7 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 			return valueTranslate(ctx, node, scope);
 
 		case (NODE_REST):
-			return restTranslate(ctx, node, scope);
+			return restTranslate(ctx, node, scope, needAddr);
 
 		default:
 			unreachable();
