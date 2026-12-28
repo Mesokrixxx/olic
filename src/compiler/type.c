@@ -68,10 +68,10 @@ Type *type_arrayRaw(Allocator *allocator, Type *elemKind) {
 	return type;
 }
 
-Type *type_struct(Allocator *allocator, u64 id) {
+Type *type_struct(Allocator *allocator, bool isUnion) {
 	Type *type = 
 		type_create(allocator, TYPE_STRUCT);
-	type->desc.strct.id = id;
+	type->desc.strct.isUnion = isUnion;
 	return type;
 }
 
@@ -182,8 +182,24 @@ bool type_eq(const Type *t1, const Type *t2) {
 			if (t1->desc.strct.id || t2->desc.strct.id)
 				return t1->desc.strct.id == t2->desc.strct.id;
 
+			if (t1->desc.strct.isUnion != t2->desc.strct.isUnion)
+				return false;
+		
 			if (dynlist_size(t1->desc.strct.members) != dynlist_size(t2->desc.strct.members))
 				return false;
+			
+			if (t1->desc.strct.isUnion) {
+				dynlist_forEach(t1->desc.strct.members, it) {
+					Type *t2Type = type_structGetMember(t2, it.elem->name);
+					
+					if (!t2Type)
+						return false;
+					if (!type_eq(it.elem->type, t2Type))
+						return false;
+				}
+				return true;
+			}
+
 			dynlist_forEach(t1->desc.strct.members, it) {
 				TypeDescStruct *t2Member = &t2->desc.strct.members[it.idx];
 
@@ -316,7 +332,7 @@ void type_dump(const Type *t) {
 			break ;
 
 		case (TYPE_STRUCT):
-			print("{ ");
+			print("{}{ ", t->desc.strct.isUnion ? "union " : "");
 			dynlist_forEach(t->desc.strct.members, it) {
 				print("{}: ", it.elem->name);
 				type_dump(it.elem->type);

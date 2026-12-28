@@ -77,6 +77,44 @@ static LLVMTypeRef typeGetPrimitiveRef(IRContext *ctx, AnyKind kind) {
 
 static LLVMTypeRef typeGetStorageRef(IRContext *ctx, Type *type);
 
+static LLVMTypeRef typeGetUnion(IRContext *ctx, Type *type) {
+	u64 maxSize = 0;
+	u64 maxAlign = 0;
+	
+	LLVMTypeRef anchor = nullptr;
+	u64 anchorSize = 0;
+
+	dynlist_forEach(type->desc.strct.members, it) {
+		LLVMTypeRef t = typeGetStorageRef(ctx, it.elem->type);
+
+		u64 size = LLVMABISizeOfType(ctx->dataLayout, t);
+		if (size > maxSize)
+			maxSize = size;
+
+		u64 align = LLVMABIAlignmentOfType(ctx->dataLayout, t);
+		if (align >= maxAlign) {
+			if (align == maxAlign && anchorSize < size) {
+				anchor = t;
+				anchorSize = size;
+			}
+
+			else {
+				anchor = t;
+				anchorSize = size;
+				maxAlign = align;
+			}
+		}
+	}
+	
+	u64 memberCount = anchorSize < maxSize ? 2 : 1;
+	LLVMTypeRef *memberTypes = arena_alloc(ctx->arena, sizeof(LLVMTypeRef) * memberCount);
+
+	memberTypes[0] = anchor;
+	if (memberCount > 1)
+		memberTypes[1] = LLVMArrayType2(typeGetPrimitiveRef(ctx, ANY_U8), maxSize - anchorSize);
+	return LLVMStructTypeInContext(ctx->context, memberTypes, memberCount, false);
+}
+
 static LLVMTypeRef typeGetRef(IRContext *ctx, Type *type) {
 	switch (type->kind) {
 		case (TYPE_PRIMITIVE):
@@ -108,6 +146,9 @@ static LLVMTypeRef typeGetRef(IRContext *ctx, Type *type) {
 			return LLVMPointerTypeInContext(ctx->context, 0);
 
 		case (TYPE_STRUCT):
+			if (type->desc.strct.isUnion)
+				return typeGetUnion(ctx, type);
+
 			Dynlist(TypeDescStruct) members = type->desc.strct.members;
 			u64 memberCount = dynlist_size(members);
 
@@ -480,6 +521,15 @@ static LLVMValueRef valueTranslate(IRContext *ctx, const Node *node, IRScope *sc
 
 		case (NODEVALUE_STRUCT):
 			LLVMTypeRef strct = typeGetRef(ctx, node->solvedType);
+			
+			if (node->solvedType->desc.strct.isUnion) {
+				LLVMValueRef tmp = LLVMBuildAlloca(ctx->allocaBuilder, strct, "union.tmp");
+				LLVMValueRef val = node_translate(ctx, node->value.strct.values[0].value, scope, false);
+				
+				LLVMBuildStore(ctx->builder, val, tmp);
+				return LLVMBuildLoad2(ctx->builder, strct, tmp, "union.val");
+			}
+
 			LLVMValueRef strctValue = LLVMGetUndef(strct);
 
 			dynlist_forEach(node->value.strct.values, it) {
@@ -600,6 +650,27 @@ static LLVMValueRef accessTranslate(IRContext *ctx, const Node *node, IRScope *s
 
 		case (NODEACCESS_NAME):
 			Type *structType = node->access.from->solvedType;
+			if (structType->kind == TYPE_REF)
+				structType = structType->desc.ref.type;
+
+			if (structType->desc.strct.isUnion) {
+				LLVMValueRef basePtr;
+
+				if (!node->access.from->isLValue) {
+					basePtr = LLVMBuildAlloca(ctx->allocaBuilder,
+						typeGetRef(ctx, structType), "union.tmp");
+					LLVMBuildStore(ctx->builder, 
+						node_translate(ctx, node->access.from, scope, false), basePtr);
+				}
+				else
+					basePtr = node_translate(ctx, node->access.from, scope, true);
+
+				if (needAddr)
+					return basePtr;
+				return LLVMBuildLoad2(ctx->builder,
+					typeGetStorageRef(ctx, node->solvedType), basePtr, "union.elem");
+			}
+
 			u64 idx = type_structGetMemberIdx(structType, node->access.name);
 			LLVMTypeRef structRef = typeGetRef(ctx, structType);
 

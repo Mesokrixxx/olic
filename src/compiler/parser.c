@@ -695,6 +695,8 @@ static bool handleTypeTuple(Parser *parser, const Lexer *lexer, Node *dst, const
 }
 
 static bool _handleType(Parser *parser, const Lexer *lexer, Node *dst, const char *filePath) {
+	bool isUnion = false;
+
 	const Token *tok = nullptr;
 	switch (peek(parser, lexer)) {
 		case (TOKEN_IDENT):
@@ -710,11 +712,20 @@ static bool _handleType(Parser *parser, const Lexer *lexer, Node *dst, const cha
 			}
 			break ;
 
+		case (TOKEN_UNION):
+			isUnion = true;
+			tok = consume(parser, lexer);
+			if (peek(parser, lexer) != TOKEN_LCBRACKET) {
+				parserError(tok, filePath, "expected struct definition after union keyword");
+				return false;
+			}
+
 		case (TOKEN_LCBRACKET):
 			tok = consume(parser, lexer);
 			if (!handleTypeStruct(parser, lexer, dst, filePath)) {
 				return false;
 			}
+			dst->type.strct.isUnion = isUnion;
 			break ;
 
 		case (TOKEN_LPAREN):

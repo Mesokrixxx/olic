@@ -156,7 +156,7 @@ typedef struct {
 		StringView directName;
 		struct { Node *retType; Dynlist(Node *) args; } fn;
 		struct { Node *elemType; } array;
-		struct { Dynlist(NodeTypeStructMember) members; } strct;
+		struct { bool isUnion; Dynlist(NodeTypeStructMember) members; } strct;
 		struct { Dynlist(Node *) types; } tuple;
 		struct { Node *type; } ref;
 	};

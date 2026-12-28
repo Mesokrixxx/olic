@@ -241,7 +241,7 @@ static Type *typeFromNodeType(Resolver *resolver, Node *node, ResolverScope *sco
 			return type_arrayRaw(allocator(resolver->arena), elemTypeRaw);
 
 		case (NODETYPE_STRUCT):
-			Type *structType = type_create(allocator(resolver->arena), TYPE_STRUCT);
+			Type *structType = type_struct(allocator(resolver->arena), node->type.strct.isUnion);
 			dynlist_forEach(node->type.strct.members, it) {
 				Type *valueType = typeFromNode(resolver, it.elem->type, scope, filePath);
 				if (!valueType)
@@ -561,8 +561,17 @@ static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, 
 			}
 
 			auto st = node->value.strct;
-			if (st.hasSpread ? dynlist_size(expectedType->desc.strct.members) < dynlist_size(st.values)
-					: dynlist_size(expectedType->desc.strct.members) != dynlist_size(st.values)) {
+			u64 valuesCount = dynlist_size(st.values);
+			u64 expectedMemCount = dynlist_size(expectedType->desc.strct.members);
+			
+			if (expectedType->desc.strct.isUnion) {
+				if (valuesCount != 1) {
+					resolverError(node, filePath, "union initialization must only init one value");
+					return nullptr;
+				}
+			}
+
+			else if (st.hasSpread ? expectedMemCount < valuesCount : expectedMemCount != valuesCount) {
 				resolverError(node, filePath, "structure value size mismatch");
 				return nullptr;
 			}
@@ -579,7 +588,7 @@ static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, 
 			dynlist_forEach(node->value.strct.values, it) {
 				NodeValueStructValue *value = it.elem;
 
-				if (value->isSpread) {
+				if (value->isSpread) {					
 					spreadNode = value->value;
 					spreadType = resolveExpression(resolver, spreadNode, scope, expectedType, filePath);
 					spreadNodeIndex = it.idx;
@@ -587,6 +596,10 @@ static Type *resolveValue(Resolver *resolver, Node *node, ResolverScope *scope, 
 						return nullptr;
 					if (spreadType->kind != TYPE_STRUCT) {
 						resolverError(spreadNode, filePath, "spreading non accessable type");
+						return nullptr;
+					}
+					if (spreadType->desc.strct.isUnion) {
+						resolverError(spreadNode, filePath, "spreading on union");
 						return nullptr;
 					}
 					continue ;

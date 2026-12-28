@@ -249,7 +249,7 @@ void node_dump(const Node *node) {
 					break ;
 
 				case (NODETYPE_STRUCT):
-					print("{ ");
+					print("{}{ ", node->type.strct.isUnion ? "union " : "");
 					dynlist_forEach(node->type.strct.members, it) {
 						const NodeTypeStructMember *current = it.elem;
 
