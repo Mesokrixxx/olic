@@ -1,5 +1,4 @@
 - resolver need to check return statements (if not returning none)
-- resolver need to check lvalues/rvalues (for now 5 = 3, 3++, etc is accepted)
 - Avoid conversion of out-bound numbers (UINT64_MAX u64 -> u32)
 - token_infoDump doesn't handle tabs
 - use ld instead of clang to link 
