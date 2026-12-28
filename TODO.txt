@@ -13,6 +13,7 @@
 - wildcard should be usable everywhere (lets statement, function arg, etc)
 - runtime check with traps on array indexation with runtime defined size
 - constexpr / consteval equivalent
-- main wrapper call malloc, implement alloca builtin to alloc on the stack ? 
+- main wrapper call malloc, implement alloca builtin to alloc on the stack ?
 - use any[*] to match C's void* (currently using u8[*]) 
 - handle variadic C functions and implement variadic OLI functions
+- error handling rust type ?/! fn()? | fn()!
