@@ -47,22 +47,23 @@ typedef union {
 	AnyKind primitive;
 	struct { TypeDescMutable retType; Dynlist(TypeDescMutable) argTypes; } fn;
 	struct { Type *elemType; bool isSized; u64 size; } array;
-	struct { Dynlist(TypeDescStruct) members; } strct;
+	struct { u64 id; Dynlist(TypeDescStruct) members; } strct;
 	struct { Dynlist(Type *) elemTypes; } tuple;
 	struct { Type *type; } ref;
 } TypeDesc;
 
-struct type {
+typedef struct type {
 	Allocator *allocator;
 	TypeKind kind;
 	TypeDesc desc;
-};
+} Type;
 
 Type *type_create(Allocator *allocator, TypeKind kind);
 Type *type_primitive(Allocator *allocator, AnyKind primitive);
 Type *type_function(Allocator *allocator, const TypeDescMutable *retType);
 Type *type_array(Allocator *allocator, Type *elemType, bool isSized, u64 size);
 Type *type_arrayRaw(Allocator *allocator, Type *elemType);
+Type *type_struct(Allocator *allocator, u64 id);
 bool type_isAnyArray(const Type *t);
 bool type_structAddMember(Type *dest, Type *member, StringView name);
 Type *type_structGetMember(const Type *t, StringView name);

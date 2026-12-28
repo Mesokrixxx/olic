@@ -1270,6 +1270,7 @@ static bool resolveLet(Resolver *resolver, Node *node, ResolverScope *scope, con
 
 	if (!scopeAddSymbol(scope, node, node->let.name, node->let.isMutable, letType, filePath))
 		return false;
+
 	node->solvedType = letType;
 	return true;
 }
@@ -1342,9 +1343,26 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 			break ;
 
 		case (NODE_TYPENAME):
+			static u64 typeId;
+
 			Type *type = typeFromNode(resolver, node->typename.definition, scope, filePath);
 			if (!type)
 				return false;
+
+			u64 *idptr = nullptr;
+			switch (type->kind) {
+				case (TYPE_STRUCT):
+					if (!type->desc.strct.id)
+						idptr = &type->desc.strct.id;
+				break ;
+
+				default:
+					break ;
+			}
+
+			if (idptr)
+				*idptr = ++typeId;
+
 			if (!scopeAddType(scope, node, node->typename.name, type, filePath))
 				return false;
 			break ;

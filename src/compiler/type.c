@@ -68,6 +68,13 @@ Type *type_arrayRaw(Allocator *allocator, Type *elemKind) {
 	return type;
 }
 
+Type *type_struct(Allocator *allocator, u64 id) {
+	Type *type = 
+		type_create(allocator, TYPE_STRUCT);
+	type->desc.strct.id = id;
+	return type;
+}
+
 bool type_isAnyArray(const Type *t) {
 	return t->kind == TYPE_ARRAY_RAW 
 		&& t->desc.array.elemType->kind == TYPE_PRIMITIVE 
@@ -172,6 +179,9 @@ bool type_eq(const Type *t1, const Type *t2) {
 			return type_eq(t1->desc.array.elemType, t2->desc.array.elemType);
 
 		case (TYPE_STRUCT):
+			if (t1->desc.strct.id || t2->desc.strct.id)
+				return t1->desc.strct.id == t2->desc.strct.id;
+
 			if (dynlist_size(t1->desc.strct.members) != dynlist_size(t2->desc.strct.members))
 				return false;
 			dynlist_forEach(t1->desc.strct.members, it) {
