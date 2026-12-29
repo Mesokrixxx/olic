@@ -383,6 +383,49 @@ void node_dump(const Node *node) {
 			}
 			break ;
 
+		case (NODE_MATCH):
+			print("match ");
+			node_dump(node->match.matchValue);
+			print(" {\n");
+			++index;
+			dynlist_forEach(node->match.branches, it) {
+				NodeMatchBranch *branch = it.elem;
+
+				print("{t' '{}}", index * 4);
+				dynlist_forEach(branch->patterns, it) {
+					NodeMatchPattern *pattern = it.elem;
+
+					switch (pattern->kind) {
+						case (NODEMATCH_EXPR):
+							node_dump(pattern->expr);
+							break ;
+
+						case (NODEMATCH_RANGE):
+							if (pattern->range.start)
+								node_dump(pattern->range.start);
+							print("..");
+							if (pattern->range.end)
+								node_dump(pattern->range.end);
+							break ;
+
+						case (NODEMATCH_WILDCARD):
+							print("_");
+							break ;
+
+						default:
+							unreachable();
+					}
+					if (it.idx + 1 != it.end)
+						print(" | ");
+				}
+				print(" : ");
+				node_dump(branch->value);
+				print(",\n");
+			}
+			--index;
+			print("{t' '{}}}", index * 4);
+			break ;
+
 		default:
 			unreachable();
 	}
@@ -562,6 +605,33 @@ void node_destroyInner(Node *node) {
 				default:
 					break ;
 			}
+			break ;
+
+		case (NODE_MATCH):
+			node_destroy(node->match.matchValue);
+			dynlist_forEach(node->match.branches, it) {
+				NodeMatchBranch *branch = it.elem;
+
+				dynlist_forEach(branch->patterns, it) {
+					NodeMatchPattern *pattern = it.elem;
+
+					switch (pattern->kind) {
+						case (NODEMATCH_EXPR):
+							node_destroy(pattern->expr);
+							break ;
+
+						case (NODEMATCH_RANGE):
+							node_destroy(pattern->range.start);
+							node_destroy(pattern->range.end);
+							break ;
+
+						default:
+							break ;
+					}
+				}
+				dynlist_destroy(branch->patterns);
+			}
+			dynlist_destroy(node->match.branches);
 			break ;
 
 		default:

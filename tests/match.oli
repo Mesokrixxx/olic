@@ -1,0 +1,36 @@
+fn extern atoi(str: char[*]): i32
+fn extern write(fd: i32, buf: u8[*], n: u64): i64
+
+fn putstr(str: char[], nl: bool) {
+    write(1, str, str.size())
+    
+    if nl {
+        write(1, "\n", 1)
+    }
+}
+
+fn main(args: char[][]) {
+    if args.size() <= 1 {
+        return 1
+    }
+
+    let mut i: u64 = 0
+    loop i < args.size() {
+        let number = atoi(args[i])
+        let desc = match number {
+            1 : "One",
+            2 | 3 : "Two or Three",
+            4..9 : "Four to Nine",
+            _ : "Not a digit"
+        }
+
+        match desc {
+            "One" : putstr("He did write 1 : ", false),
+            _ : putstr("He didn't write 1 : ", false)
+        }
+
+        putstr(desc, true)
+        i++
+    }
+    return 0
+}

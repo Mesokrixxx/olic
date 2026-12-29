@@ -222,7 +222,9 @@ static bool parseRunary(Parser *parser, const Lexer *lexer, Node *dest, const ch
 	return true;
 }
 
-static bool parseStructValue(Parser *parser, const Lexer *lexer, const char *filePath, Node *dest) {
+static bool parseValue(Parser *parser, const Lexer *lexer, const char *filePath, const Token *tok, Node *dest, bool isConst);
+
+static bool parseStructValue(Parser *parser, const Lexer *lexer, const char *filePath, Node *dest, bool isConst) {
 	Dynlist(NodeValueStructValue) strctValues;
 	dynlist_init(parser->allocator, &strctValues);
 
@@ -283,9 +285,22 @@ deflt:;
 					}		
 					break ;
 			}
-			value.value = handleExpression(parser, lexer, filePath);
-			if (!value.value)
-				return false;
+			
+			if (!isConst) {
+				value.value = handleExpression(parser, lexer, filePath);
+				if (!value.value)
+					return false;
+			}
+
+			else {
+				value.value = node_create(parser->allocator, NODE_INVALID);
+				value.value->token = consume(parser, lexer);
+				if (!parseValue(parser, lexer, filePath, value.value->token, value.value, true)) {
+					node_destroy(value.value);
+					return false;
+				}
+			}
+
 			dynlist_pushBack(&dest->value.strct.values, &value);
 		} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
 		skipNewlines(parser, lexer);
@@ -305,41 +320,47 @@ static bool identIsArrayType(Parser *parser, const Lexer *lexer) {
 }
 
 static bool _handleType(Parser *parser, const Lexer *lexer, Node *dst, const char *filePath);
+static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath, Node *dest, u8 minBp);
 
-static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath, Node *dest, u8 minBp) {
-	const Token *tok = consume(parser, lexer);
-
-	Node lnode = { .allocator = dest->allocator, .token = tok };
+static bool parseValue(Parser *parser, const Lexer *lexer, const char *filePath, const Token *tok, Node *dest, bool isConst) {
 	switch (tok->kind) {
 		case (TOKEN_VALUE):
-			lnode.kind = NODE_VALUE;
-			lnode.value = (NodeValue){
+			dest->kind = NODE_VALUE;
+			dest->value = (NodeValue){
 				.kind = NODEVALUE_DIRECT,
-				.direct = lnode.token->value,
+				.direct = dest->token->value,
 			};
-			break ;
+			return true;
 
 		case (TOKEN_IDENT):
 			if (identIsArrayType(parser, lexer)) {
-				parser->idx--;
-				lnode.kind = NODE_TYPE;
-				if (!_handleType(parser, lexer, &lnode, filePath))
+				if (isConst) {
+					parserError(tok, filePath, "expecting constant value");
 					return false;
-				break ;
-			}
-			lnode.kind = NODE_VAR;
-			lnode.var = lnode.token->ident;
-			break ;
+				}
 
-		case (TOKEN_FN):
-			lnode.kind = NODE_TYPE;
-			if (!_handleType(parser, lexer, &lnode, filePath))
-				return false;
-			break ;
+				parser->idx--;
+				dest->kind = NODE_TYPE;
+				if (!_handleType(parser, lexer, dest, filePath))
+					return false;
+				return true;
+			}
+			dest->kind = NODE_VAR;
+			dest->var = dest->token->ident;
+			return true;
 
 		case (TOKEN_LPAREN):
-			if (!prattParse(parser, lexer, filePath, &lnode, 0))
-				return false;
+			if (!isConst) {
+				if (!prattParse(parser, lexer, filePath, dest, 0))
+					return false;
+			}
+
+			else {
+				dest->token = consume(parser, lexer);
+				if (!parseValue(parser, lexer, filePath, dest->token, dest, true))
+					return false;
+			}
+
 			if (peek(parser, lexer) == TOKEN_COMMA) {
 				skip(parser);
 				Dynlist(Node *)values;
@@ -347,37 +368,39 @@ static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath,
 
 				Node *value = 
 					node_create(parser->allocator, NODE_INVALID);
-				*value = lnode;
+				*value = *dest;
 
-				lnode.kind = NODE_VALUE;
-				lnode.value = (NodeValue){
+				dest->kind = NODE_VALUE;
+				dest->value = (NodeValue){
 					.kind = NODEVALUE_TUPLE,
 					.tuple = {
 						.values = values,
 					}
 				};
-				dynlist_pushBack(&lnode.value.tuple.values, &value);
+				dynlist_pushBack(&dest->value.tuple.values, &value);
 				do {
 					value = handleExpression(parser, lexer, filePath);
-					if (!value) {
-						node_destroyInner(&lnode);
+					if (!value)
 						return false;
-					}
-					dynlist_pushBack(&lnode.value.tuple.values, &value);
+					dynlist_pushBack(&dest->value.tuple.values, &value);
 				} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
 			}
-			if (!expect(parser, lexer, TOKEN_RPAREN, filePath)) {
-				node_destroyInner(&lnode);
+			
+			else if (isConst) {
+				parserError(tok, filePath, "expecting constant tuple value");
 				return false;
 			}
-			break ;
+			
+			if (!expect(parser, lexer, TOKEN_RPAREN, filePath))
+				return false;
+			return true;
 
 		case (TOKEN_LBRACKET):
 			Dynlist(Node *) arrValues;
 			dynlist_init(parser->allocator, &arrValues);
 
-			lnode.kind = NODE_VALUE;
-			lnode.value = (NodeValue){
+			dest->kind = NODE_VALUE;
+			dest->value = (NodeValue){
 				.kind = NODEVALUE_ARRAY,
 				.array = {
 					.values = arrValues,
@@ -386,24 +409,191 @@ static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath,
 
 			if (peek(parser, lexer) != TOKEN_RBRACKET) {
 				do {
-					Node *value = handleExpression(parser, lexer, filePath);
-					if (!value) {
-						node_destroyInner(&lnode);
-						return false;
+					Node *value;
+					if (!isConst) {
+						value = handleExpression(parser, lexer, filePath);
+						if (!value)
+							return false;
 					}
-					dynlist_pushBack(&lnode.value.array.values, &value);
+					else {
+						value = node_create(parser->allocator, NODE_INVALID);
+						value->token = consume(parser, lexer);
+						if (!parseValue(parser, lexer, filePath, value->token, value, true)) {
+							node_destroy(value);
+							return false;
+						}
+					}
+					dynlist_pushBack(&dest->value.array.values, &value);
 				} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
-				if (!expect(parser, lexer, TOKEN_RBRACKET, filePath)) {
-					node_destroyInner(&lnode);
+				if (!expect(parser, lexer, TOKEN_RBRACKET, filePath))
 					return false;
-				}
 			}
 			else
 				skip(parser);
-			break ;
+			return true;
 
 		case (TOKEN_LCBRACKET):
-			if (!parseStructValue(parser, lexer, filePath, &lnode)) {
+			if (!parseStructValue(parser, lexer, filePath, dest, isConst))
+				return false;
+			return true;
+
+		default:
+			parserError(tok, filePath, "expected value");
+			return false;
+	}
+}
+
+static bool parseMatchBranch(Parser *parser, const Lexer *lexer, const char *filePath, NodeMatchBranch *branch) {
+	do {
+		NodeMatchPattern pattern = {
+			.kind = NODEMATCH_WILDCARD
+		};
+
+		switch (peek(parser, lexer)) {
+			case (TOKEN_WILDCARD):
+				skip(parser);
+				break ;
+
+			case (TOKEN_VARIADIC):
+				pattern.kind = NODEMATCH_RANGE;
+				skip(parser);
+
+			default:
+				Node *value = node_create(parser->allocator, NODE_INVALID);
+
+				value->token = consume(parser, lexer);
+				if (!parseValue(parser, lexer, filePath, value->token, value, true)) {
+					node_destroy(value);
+					return false;
+				}
+
+				if (peek(parser, lexer) == TOKEN_VARIADIC) {
+					const Token *tok = consume(parser, lexer);
+
+					if (pattern.kind == NODEMATCH_RANGE) {
+						parserError(tok, filePath, ".. is only allowed once in range expression");
+						node_destroy(value);
+						return false;
+					}
+
+					pattern.kind = NODEMATCH_RANGE;
+					pattern.range.start = value;
+
+					TokenKind next = peek(parser, lexer);
+					if (next != TOKEN_COLON && next != TOKEN_BOR) {
+						pattern.range.end = node_create(parser->allocator, NODE_INVALID);
+						pattern.range.end->token = consume(parser, lexer);
+						if (!parseValue(parser, lexer, filePath, pattern.range.end->token, pattern.range.end, true)) {
+							node_destroy(pattern.range.end);
+							node_destroy(pattern.range.start);
+							return false;
+						}
+					}
+				}
+
+				else if (pattern.kind == NODEMATCH_RANGE)
+					pattern.range.end = value;
+
+				else {
+					pattern.kind = NODEMATCH_EXPR;
+					pattern.expr = value;
+				}
+				break ;
+		}
+		dynlist_pushBack(&branch->patterns, &pattern);
+	} while (peek(parser, lexer) == TOKEN_BOR && skip(parser));
+
+	if (!expect(parser, lexer, TOKEN_COLON, filePath))
+		return false;
+
+	branch->value = handleExpression(parser, lexer, filePath);
+	if (!branch->value)
+		return false;
+	return true;
+}
+
+static bool parseMatch(Parser *parser, const Lexer *lexer, const char *filePath, Node *dest) {
+	Dynlist(NodeMatchBranch) branches;
+	dynlist_init(parser->allocator, &branches);
+	
+	dest->kind = NODE_MATCH;
+	dest->match = (NodeMatch){
+		.branches = branches,
+	};
+
+	Node *matchVal = handleExpression(parser, lexer, filePath);
+	if (!matchVal)
+		return false;
+	dest->match.matchValue = matchVal;
+
+	if (!expect(parser, lexer, TOKEN_LCBRACKET, filePath))
+		return false;
+
+	do {
+		skipNewlines(parser, lexer);
+
+		Dynlist(NodeMatchPattern) patterns;
+		dynlist_init(parser->allocator, &patterns);
+
+		NodeMatchBranch branch = {
+			.patterns = patterns,
+		};
+
+		if (!parseMatchBranch(parser, lexer, filePath, &branch)) {
+			dynlist_forEach(branch.patterns, it) {
+				NodeMatchPattern *current = it.elem;
+
+				switch (current->kind) {
+					case (NODEMATCH_EXPR):
+						node_destroy(current->expr);
+						break ;
+
+					case (NODEMATCH_RANGE):
+						node_destroy(current->range.start);
+						node_destroy(current->range.end);
+						break ;
+					
+					default:
+						break ;
+				}
+			}
+			dynlist_destroy(branch.patterns);
+			return false;
+		}
+
+		dynlist_pushBack(&dest->match.branches, &branch);
+	} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
+
+	skipNewlines(parser, lexer);
+	if (!expect(parser, lexer, TOKEN_RCBRACKET, filePath))
+		return false;
+	return true;
+}
+
+static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath, Node *dest, u8 minBp) {
+	const Token *tok = consume(parser, lexer);
+
+	Node lnode = { .allocator = dest->allocator, .token = tok };
+	switch (tok->kind) {
+		case (TOKEN_VALUE):
+		case (TOKEN_IDENT):
+		case (TOKEN_LPAREN):
+		case (TOKEN_LBRACKET):
+		case (TOKEN_LCBRACKET):
+			if (!parseValue(parser, lexer, filePath, tok, &lnode, false)) {
+				node_destroyInner(&lnode);
+				return false;
+			}
+			break ;
+
+		case (TOKEN_FN):
+			lnode.kind = NODE_TYPE;
+			if (!_handleType(parser, lexer, &lnode, filePath))
+				return false;
+			break ;
+
+		case (TOKEN_MATCH):
+			if (!parseMatch(parser, lexer, filePath, &lnode)) {
 				node_destroyInner(&lnode);
 				return false;
 			}

@@ -28,6 +28,7 @@ typedef enum : u8 {
 	NODE_VAR,
 	NODE_VALUE,
 	NODE_REST,
+	NODE_MATCH
 } NodeKind;
 
 typedef struct node Node;
@@ -208,6 +209,28 @@ typedef struct {
 	};
 } NodeRest;
 
+typedef struct {
+	enum {
+		NODEMATCH_EXPR,
+		NODEMATCH_RANGE,
+		NODEMATCH_WILDCARD
+	} kind;
+	union {
+		Node *expr;
+		struct { Node *start, *end; } range;
+	};
+} NodeMatchPattern;
+
+typedef struct {
+	Dynlist(NodeMatchPattern) patterns;
+	Node *value;
+} NodeMatchBranch;
+
+typedef struct {
+	Node *matchValue;
+	Dynlist(NodeMatchBranch) branches;
+} NodeMatch;
+
 typedef struct node {
 	Allocator *allocator;
 	NodeKind kind;
@@ -230,6 +253,7 @@ typedef struct node {
 		StringView var;
 		NodeValue value;
 		NodeRest rest;
+		NodeMatch match;
 	};
 	bool isMutable;
 	bool isLValue;

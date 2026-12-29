@@ -9,6 +9,7 @@
 	X(VALUE, "value")
 
 #define _TOKEN_KEYWORD_LIST(X) \
+	X(MATCH, "match") \
 	X(ENUM, "enum") \
 	X(UNION, "union") \
 	X(MUT, "mut") \
