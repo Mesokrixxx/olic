@@ -393,13 +393,13 @@ static bool addCastIfNeeded(Resolver *resolver, Node **node, Type *src, Type *ta
 	if (type_eq(src, target))
 		return true;
 
-	if (target->desc.primitive.enumId) {
-		resolverError(*node, filePath, "value not part of enum");
-		return false;
-	}
-
 	if (expr->kind == NODE_VALUE && expr->value.kind == NODEVALUE_DIRECT 
 			&& target->kind == TYPE_PRIMITIVE) {
+		if (target->desc.primitive.enumId) {
+			resolverError(*node, filePath, "value not part of enum");
+			return false;
+		}
+		
 		Any castedValue = any_numberCast(expr->value.direct, target->desc.primitive.type);
 		assert(castedValue.kind != ANY_UNKNOWN, "panic: {}: {}", 
 			any_kindSV(expr->value.direct), error_get());

@@ -152,7 +152,7 @@ bool type_eq(const Type *t1, const Type *t2) {
 		return false;
 	switch (t1->kind) {
 		case (TYPE_PRIMITIVE):
-			if (t1->desc.primitive.enumId || t2->desc.primitive.type)
+			if (t1->desc.primitive.enumId || t2->desc.primitive.enumId)
 				return t1->desc.primitive.enumId == t2->desc.primitive.enumId;
 			return t1->desc.primitive.type == t2->desc.primitive.type;
 
