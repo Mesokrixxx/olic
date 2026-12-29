@@ -258,8 +258,15 @@ bool type_castable(const Type *t1, const Type *t2) {
 }
 
 Type *type_common(Type *t1, Type *t2) {
-	if (type_eq(t1, t2))
+	if (type_eq(t1, t2)) {
+		if (t1->kind == TYPE_ARRAY 
+				&& (t1->desc.array.isSized != t2->desc.array.isSized 
+					|| t1->desc.array.size != t2->desc.array.size)) {
+			return type_array(t1->allocator, t1->desc.array.elemType, false, 0);
+		}
+
 		return t1;
+	}
 
 	if (t1->kind != TYPE_PRIMITIVE || t2->kind != TYPE_PRIMITIVE)
 		return nullptr;

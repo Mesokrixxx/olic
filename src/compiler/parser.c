@@ -511,6 +511,11 @@ static bool parseMatchBranch(Parser *parser, const Lexer *lexer, const char *fil
 				break ;
 		}
 		dynlist_pushBack(&branch->patterns, &pattern);
+
+		if (pattern.kind == NODEMATCH_WILDCARD && peek(parser, lexer) != TOKEN_COLON) {
+			parserError(consume(parser, lexer), filePath, "wildcard can't be mixed in pattern");
+			return false;
+		}
 	} while (peek(parser, lexer) == TOKEN_BOR && skip(parser));
 
 	if (!expect(parser, lexer, TOKEN_COLON, filePath))
@@ -539,8 +544,16 @@ static bool parseMatch(Parser *parser, const Lexer *lexer, const char *filePath,
 	if (!expect(parser, lexer, TOKEN_LCBRACKET, filePath))
 		return false;
 
+	bool foundWildcard = false;
 	do {
 		skipNewlines(parser, lexer);
+		if (peek(parser, lexer) == TOKEN_RCBRACKET && dynlist_size(dest->match.branches))
+			break ;
+
+		if (foundWildcard) {
+			parserError(consume(parser, lexer), filePath, "match expression wildcard pattern can't be followed by another pattern");
+			return false;
+		}
 
 		Dynlist(NodeMatchPattern) patterns;
 		dynlist_init(parser->allocator, &patterns);
@@ -572,6 +585,9 @@ static bool parseMatch(Parser *parser, const Lexer *lexer, const char *filePath,
 		}
 
 		dynlist_pushBack(&dest->match.branches, &branch);
+
+		if (branch.patterns[dynlist_size(branch.patterns) - 1].kind == NODEMATCH_WILDCARD)
+			foundWildcard = true;
 	} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
 
 	skipNewlines(parser, lexer);

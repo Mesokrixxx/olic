@@ -818,6 +818,129 @@ static LLVMValueRef restTranslate(IRContext *ctx, const Node *node, IRScope *sco
 	return val;
 }
 
+static LLVMValueRef matchPatternCond(IRContext *ctx, const NodeMatchPattern *pat, IRScope *scope, LLVMValueRef val, Type *valType)
+{
+	bool isDec = type_isDecimal(valType);
+	bool isSigned = type_isSigned(valType);
+
+	switch (pat->kind) {
+		case NODEMATCH_WILDCARD:
+			return LLVMConstInt(LLVMInt1TypeInContext(ctx->context), 1, false);
+
+		case NODEMATCH_EXPR: {
+			LLVMValueRef patVal = 
+				node_translate(ctx, pat->expr, scope, false);
+			return comparisonTranslate(ctx, TOKEN_EQ, val, patVal, isDec, isSigned);
+		}
+
+		case NODEMATCH_RANGE: {
+			LLVMValueRef cond = nullptr;
+			if (pat->range.start) {
+				LLVMValueRef start = 
+					node_translate(ctx, pat->range.start, scope, false);
+				cond = comparisonTranslate(ctx, TOKEN_GE, val, start, isDec, isSigned);
+			}
+			if (pat->range.end) {
+				LLVMValueRef end = 
+					node_translate(ctx, pat->range.end, scope, false);
+				LLVMValueRef c = 
+					comparisonTranslate(ctx, TOKEN_LE, val, end, isDec, isSigned);
+				cond = cond ? LLVMBuildAnd(ctx->builder, cond, c, "match.range") : c;
+			}
+			return cond;
+		}
+
+		default:
+			unreachable();
+	}
+}
+
+static LLVMValueRef matchBranchCond(IRContext *ctx, const NodeMatchBranch *branch, IRScope *scope, LLVMValueRef val, Type *valType)
+{
+	LLVMValueRef cond = nullptr;
+	dynlist_forEach(branch->patterns, it) {
+		NodeMatchPattern *pat = it.elem;
+		
+		LLVMValueRef c = 
+			matchPatternCond(ctx, pat, scope, val, valType);
+		cond = cond ? LLVMBuildOr(ctx->builder, cond, c, "match.pat") : c;
+	}
+	return cond;
+}
+
+static LLVMValueRef matchTranslate(IRContext *ctx, const Node *node, IRScope *scope) {
+	LLVMValueRef val = node_translate(ctx, node->match.matchValue, scope, false);
+	
+	Type *valType = node->match.matchValue->solvedType;
+	if (valType->kind == TYPE_REF)
+		valType = valType->desc.ref.type;
+
+	bool returnSomething = node->solvedType->kind != TYPE_VOID;
+
+	LLVMTypeRef matchT = typeGetStorageRef(ctx, node->solvedType);
+	LLVMValueRef fn = LLVMGetBasicBlockParent(LLVMGetInsertBlock(ctx->builder));
+
+	LLVMBasicBlockRef endBlock = LLVMAppendBasicBlockInContext(ctx->context, fn, "match.end");
+	LLVMBasicBlockRef curCheck = LLVMGetInsertBlock(ctx->builder);
+
+	u64 branchCount = dynlist_size(node->match.branches);
+	
+	LLVMValueRef *inVals;
+	LLVMBasicBlockRef *inBlocks;
+	if (returnSomething) {
+		inVals = arena_alloc(ctx->arena, sizeof(LLVMValueRef) * branchCount);
+		inBlocks = arena_alloc(ctx->arena, sizeof(LLVMBasicBlockRef) * branchCount);
+	}
+
+	u64 incoming = 0;
+	bool hasWildcard = false;
+	dynlist_forEach(node->match.branches, it) {
+		NodeMatchBranch *branch = it.elem;
+		LLVMBasicBlockRef armBlock = LLVMAppendBasicBlockInContext(ctx->context, fn, "match.arm");
+
+		if (dynlist_size(branch->patterns) == 1 && branch->patterns[0].kind == NODEMATCH_WILDCARD) {
+			LLVMPositionBuilderAtEnd(ctx->builder, curCheck);
+			LLVMBuildBr(ctx->builder, armBlock);
+			hasWildcard = true;
+		} else {
+			LLVMPositionBuilderAtEnd(ctx->builder, curCheck);
+			LLVMValueRef cond = matchBranchCond(ctx, branch, scope, val, valType);
+			LLVMBasicBlockRef next = LLVMAppendBasicBlockInContext(ctx->context, fn, "match.next");
+			LLVMBuildCondBr(ctx->builder, cond, armBlock, next);
+			curCheck = next;
+		}
+
+		LLVMPositionBuilderAtEnd(ctx->builder, armBlock);
+		LLVMValueRef val = node_translate(ctx, branch->value, scope, false);
+		LLVMBasicBlockRef pred = LLVMGetInsertBlock(ctx->builder);
+
+		if (!LLVMGetBasicBlockTerminator(pred)) {
+			LLVMBuildBr(ctx->builder, endBlock);
+			if (returnSomething) {
+				inVals[incoming] = val;
+				inBlocks[incoming] = pred;
+			}
+			incoming++;
+		}
+	}
+
+	if (!hasWildcard) {
+		LLVMPositionBuilderAtEnd(ctx->builder, curCheck);
+		LLVMBuildUnreachable(ctx->builder);
+	}
+
+	LLVMPositionBuilderAtEnd(ctx->builder, endBlock);
+	if (!incoming)
+		return LLVMGetUndef(matchT);
+
+	if (returnSomething) {
+		LLVMValueRef phi = LLVMBuildPhi(ctx->builder, matchT, "match.val");
+		LLVMAddIncoming(phi, inVals, inBlocks, incoming);
+		return phi;
+	}
+	return nullptr;
+}
+
 static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *scope, bool needAddr) {
 	switch (node->kind) {
 		case (NODE_FN):
@@ -988,6 +1111,9 @@ static LLVMValueRef node_translate(IRContext *ctx, const Node *node, IRScope *sc
 
 		case (NODE_REST):
 			return restTranslate(ctx, node, scope, needAddr);
+
+		case (NODE_MATCH):
+			return matchTranslate(ctx, node, scope);
 
 		default:
 			unreachable();

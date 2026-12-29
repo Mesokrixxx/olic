@@ -14,7 +14,7 @@ fn main(args: char[][]) {
         return 1
     }
 
-    let mut i: u64 = 0
+    let mut i: u64 = 1
     loop i < args.size() {
         let number = atoi(args[i])
         let desc = match number {

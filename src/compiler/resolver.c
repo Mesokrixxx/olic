@@ -1112,6 +1112,183 @@ static Type *resolveRest(Resolver *resolver, Node *node, ResolverScope *scope, c
 	}
 }
 
+static bool patternIsConst(Node *node) {
+	switch (node->kind) {
+		case (NODE_VALUE):
+			switch (node->value.kind) {
+				case (NODEVALUE_DIRECT): return true;
+
+				case (NODEVALUE_ARRAY):
+					dynlist_forEach(node->value.array.values, it) {
+						if (!patternIsConst(*it.elem))
+							return false;
+					}
+					return true;
+
+				case (NODEVALUE_TUPLE):
+					dynlist_forEach(node->value.tuple.values, it) {
+						if (!patternIsConst(*it.elem))
+							return false;
+					}
+					return true;
+
+				case (NODEVALUE_STRUCT):
+					abort("unsupported");
+			}
+
+		default:
+			return false;
+	}
+}
+
+static bool resolveMatchPatternValue(Resolver *resolver, Node *value, ResolverScope *scope, Type *expectedType, const char *filePath) {
+	switch (expectedType->kind) {
+		case (TYPE_ARRAY):
+		case (TYPE_TUPLE): {
+			if (!patternIsConst(value)) {
+				resolverError(value, filePath, "pattern must be constant");
+				return false;
+			}
+		
+			Type *patternType = resolveExpression(resolver, value, scope, expectedType, filePath);
+			if (!patternType)
+				return false;
+			if (!type_eq(patternType, expectedType)) {
+				resolverError(value, filePath, "pattern type mismatch");
+				return false;
+			}
+			return true;
+		}
+
+		case (TYPE_STRUCT):
+			abort("match with struct is not supported yet");
+
+		case (TYPE_PRIMITIVE): {
+			bool isEnum = expectedType->desc.primitive.enumId != 0;
+			
+			Type *patternType = resolveExpression(resolver, value, scope, expectedType, filePath);
+			if (!patternType)
+				return false;
+
+			if (isEnum) {
+				if (!type_eq(patternType, expectedType)) {
+					resolverError(value, filePath, "pattern is not a member of this enum");
+					return false;
+				}
+			}
+
+			else {
+				if (patternType->kind != TYPE_PRIMITIVE || patternType->desc.primitive.enumId) {
+					resolverError(value, filePath, "pattern type mismatch");
+					return false;
+				}
+
+				if (value->kind == NODE_VALUE && value->value.kind == NODEVALUE_DIRECT) {
+					if (!addCastIfNeeded(resolver, &value, patternType, expectedType, filePath))
+						return false;
+				}
+				else {
+					resolverError(value, filePath, "pattern must be a constant");
+					return false;
+				}
+			}
+			return true;
+		}
+
+		default:
+			unreachable();
+	}
+}
+
+static bool resolveMatchPattern(Resolver *resolver, Node *node, NodeMatchPattern *pattern, ResolverScope *scope, Type *expectedType, const char *filePath) {
+	switch (pattern->kind) {
+		case (NODEMATCH_WILDCARD):
+			return true;
+
+		case (NODEMATCH_EXPR):
+			return resolveMatchPatternValue(resolver, pattern->expr, scope, expectedType, filePath);
+
+		case (NODEMATCH_RANGE):
+			if (expectedType->kind != TYPE_PRIMITIVE
+					|| expectedType->desc.primitive.enumId
+					|| (!type_isInteger(expectedType) 
+						&& !type_isDecimal(expectedType) 
+						&& expectedType->desc.primitive.type != ANY_CHAR)) {
+				resolverError(node, filePath, "range patterns are only for numerics");
+				return false;
+			}
+
+			if (pattern->range.start && !resolveMatchPatternValue(resolver, pattern->range.start, scope, expectedType, filePath))
+				return false;
+
+			if (pattern->range.end && !resolveMatchPatternValue(resolver, pattern->range.end, scope, expectedType, filePath))
+				return false;
+		
+			return true;
+
+		default:
+			unreachable();
+	}
+}
+
+static Type *resolveMatch(Resolver *resolver, Node *node, ResolverScope *scope, Type *expectedType, const char *filePath) {
+	Type *matchValType = resolveExpression(resolver, node->match.matchValue, scope, nullptr, filePath);
+	if (!matchValType)
+		return nullptr;
+
+	Type *returnedType = nullptr;
+
+	Dynlist(Type *) branchTypes;
+	dynlist_init(allocator(resolver->arena), &branchTypes, dynlist_size(node->match.branches));
+
+	dynlist_forEach(node->match.branches, it) {
+		NodeMatchBranch *branch = it.elem;
+
+		dynlist_forEach(branch->patterns, it) {
+			NodeMatchPattern *pattern = it.elem;
+
+			if (!resolveMatchPattern(resolver, node, pattern, scope, matchValType, filePath))
+				return nullptr;
+		}
+
+		Type *branchValType = resolveExpression(resolver, branch->value, scope, returnedType, filePath);
+		if (!branchValType)
+			return nullptr;
+		
+		if (!expectedType || type_isAuto(expectedType)) {
+			returnedType = returnedType ? type_common(returnedType, branchValType) : branchValType;
+			if (!returnedType) {
+				resolverError(node, filePath, "couldn't infer returned type for match expression");	
+				return nullptr;
+			}
+			dynlist_pushBack(&branchTypes, &branchValType);
+		}
+
+		else if (!addCastIfNeeded(resolver, &branch->value, branchValType, expectedType, filePath))
+			return nullptr;
+	}
+
+	if (!expectedType || type_isAuto(expectedType)) {
+		if (expectedType && returnedType->kind == TYPE_VOID) {
+			resolverError(node, filePath, "match expression doesn't produce any value");
+			return nullptr;
+		}
+
+		dynlist_forEach(node->match.branches, it) {
+			if (!addCastIfNeeded(resolver, &it.elem->value, branchTypes[it.idx], returnedType, filePath))
+				return nullptr;
+		}
+
+		if (expectedType)
+			*expectedType = *returnedType;
+	}
+
+	else
+		returnedType = expectedType;
+
+	return returnedType;
+}
+
 static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverScope *scope, Type *expectedType, const char *filePath) {
 	switch (node->kind) {
 		case (NODE_CALL):
@@ -1228,6 +1405,9 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 		case (NODE_TYPE):
 			resolverError(node, filePath, "type can't be used as a value");
 			return nullptr;
+
+		case (NODE_MATCH):
+			return resolveMatch(resolver, node, scope, expectedType, filePath);
 
 		default:
 			unreachable();
