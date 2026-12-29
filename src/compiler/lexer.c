@@ -171,7 +171,7 @@ bool lexer_tokenize(Lexer *lexer, const File *file, const char *filePath) {
 			while (true) {
 				char c = content[i];
 				if (!c || c == '\n') {
-					tok.info.length = (content + i) - tok.info.lineSV.str;
+					tok.info.length = (content + i) - start;
 					error("[{}] unclosed string", filePath);
 					token_infoDump(&tok);
 					return false;
