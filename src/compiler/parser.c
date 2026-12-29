@@ -379,9 +379,19 @@ static bool parseValue(Parser *parser, const Lexer *lexer, const char *filePath,
 				};
 				dynlist_pushBack(&dest->value.tuple.values, &value);
 				do {
-					value = handleExpression(parser, lexer, filePath);
-					if (!value)
-						return false;
+					if (!isConst) {
+						value = handleExpression(parser, lexer, filePath);
+						if (!value)
+							return false;
+					}
+					else {
+						value = node_create(parser->allocator, NODE_INVALID);
+						value->token = consume(parser, lexer);
+						if (!parseValue(parser, lexer, filePath, value->token, value, true)) {
+							node_destroy(value);
+							return false;
+						}
+					}
 					dynlist_pushBack(&dest->value.tuple.values, &value);
 				} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
 			}
