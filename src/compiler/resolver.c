@@ -880,16 +880,112 @@ static Type *resolveCallBuiltinSlice(Resolver *resolver, Node *node, ResolverSco
 	return type_array(allocator(resolver->arena), elemType, false, 0);
 }
 
-static Type *resolveTypeOrExprArg(Resolver *resolver, Node *arg, ResolverScope *scope, const char *filePath) {
-	if (arg->kind == NODE_TYPE)
-		return typeFromNode(resolver, arg, scope, filePath);
+static bool nodeIsType(Resolver *resolver, Node *node, ResolverScope *scope) {
+	switch (node->kind) {
+		case (NODE_TYPE):
+			return true;
 
-	if (arg->kind == NODE_VAR) {
-		ResolverScopeValue *rsval = _scopeGetIntern(scope, arg->var);
-		if (rsval && rsval->isType) {
-			arg->solvedType = rsval->type;
-			return arg->solvedType;
+		case (NODE_VAR): {
+			ResolverScopeValue *sym = 
+				_scopeGetIntern(scope, node->var);
+			return sym && sym->isType;		
 		}
+
+		case (NODE_CALL): {
+			if (node->call.caller->kind != NODE_VAR)
+				break ;
+
+			BuiltinFunction fn = {
+				.name = node->call.caller->var,
+				.argCount = dynlist_size(node->call.args),
+				.kind = BUILTINFN_TYPE
+			};
+			return map_get(resolver->builtinsFn, &fn);
+		}
+
+		case (NODE_VALUE):
+			switch (node->value.kind) {
+				case (NODEVALUE_TUPLE):
+					dynlist_forEach(node->value.tuple.values, it) {
+						if (!nodeIsType(resolver, *it.elem, scope))
+							return false;
+					}
+					return true;
+
+				case (NODEVALUE_STRUCT):
+					dynlist_forEach(node->value.strct.values, it) {
+						if (!nodeIsType(resolver, it.elem->value, scope))
+							return false;
+					}
+					return true;
+				
+				default:
+					return false;
+			}
+
+		default:
+			return false;
+	}
+
+	return false;
+}
+
+static Type *typeFromTypeExpr(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
+	switch (node->kind) {
+		case (NODE_TYPE):
+		case (NODE_CALL):
+			return typeFromNode(resolver, node, scope, filePath);
+
+		case (NODE_VAR):
+			return _scopeGetIntern(scope, node->var)->type;
+
+		case (NODE_VALUE):
+			switch (node->value.kind) {
+				case (NODEVALUE_TUPLE): {
+					Type *tupleT = type_create(allocator(resolver->arena), TYPE_TUPLE);
+					
+					dynlist_forEach(node->value.tuple.values, it) {
+						Type *elemT = typeFromTypeExpr(resolver, *it.elem, scope, filePath);
+						if (!elemT)
+							return nullptr;
+						type_tupleAddMember(tupleT, elemT);
+					}
+					return tupleT; 
+				}
+
+				case (NODEVALUE_STRUCT): {
+					Type *structT = type_struct(allocator(resolver->arena), false);
+
+					dynlist_forEach(node->value.strct.values, it) {
+						Type *memberT = typeFromTypeExpr(resolver, it.elem->value, scope, filePath);
+						if (!memberT)
+							return nullptr;
+
+						if (!type_structAddMember(structT, memberT, it.elem->memberName)) {
+							resolverError(it.elem->value, filePath, "duplicate struct member: '{}'", it.elem->memberName);
+							return nullptr;
+						}
+					}
+					return structT;
+				}
+
+				default:
+					break ;
+			}
+			break ;
+
+		default:
+			break ;
+	}
+	return nullptr;
+}
+
+static Type *resolveTypeOrExprArg(Resolver *resolver, Node *arg, ResolverScope *scope, const char *filePath) {
+	if (nodeIsType(resolver, arg, scope)) {
+		Type *t = 
+			typeFromTypeExpr(resolver, arg, scope, filePath);
+		arg->solvedType = t;
+		return t;
 	}
 
 	return resolveExpression(resolver, arg, scope, nullptr, filePath);
@@ -1392,6 +1488,9 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 				node->var = MAIN_CHANGEDNAME;
 			
 			ResolverScopeValue *sym = scopeGetSymbol(scope, node->var, node, filePath);
+			if (!sym)
+				return nullptr;
+
 			if (sym->isConst)
 				*node = *sym->constantValue;
 			return sym->type;
