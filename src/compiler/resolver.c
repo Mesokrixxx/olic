@@ -268,6 +268,10 @@ static Type *typeFromNodeType(Resolver *resolver, Node *node, ResolverScope *sco
 				Type *valueType = typeFromNode(resolver, it.elem->type, scope, filePath);
 				if (!valueType)
 					return nullptr;
+				if (node->type.strct.isUnion && type_isAuto(valueType)) {
+					resolverError(node, filePath, "forbidden auto type in union");
+					return nullptr;
+				}
 				if (!type_structAddMember(structType, valueType, it.elem->name)) {
 					resolverError(node, filePath, "member '{}' in struct already exists", it.elem->name);
 					return nullptr;

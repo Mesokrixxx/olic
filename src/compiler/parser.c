@@ -236,80 +236,79 @@ static bool parseStructValue(Parser *parser, const Lexer *lexer, const char *fil
 		}
 	};
 
-	if (peek(parser, lexer) != TOKEN_RCBRACKET) {
-		bool namedValues = false;
+	bool namedValues = false;
 
-		do {
-			NodeValueStructValue value = { 0 };
+	do {
+		NodeValueStructValue value = { 0 };
+		
+		skipNewlines(parser, lexer);
+		switch (peek(parser, lexer)) {
+			case (TOKEN_IDENT):	
+				if (lexer->tokens[parser->idx + 1].kind != TOKEN_COLON)
+					goto deflt;	
 			
-			skipNewlines(parser, lexer);
-			switch (peek(parser, lexer)) {
-				case (TOKEN_IDENT):	
-					if (lexer->tokens[parser->idx + 1].kind != TOKEN_COLON)
-						goto deflt;	
-				
-					if (!namedValues && dynlist_size(dest->value.strct.values)) {
-						parserError(consume(parser, lexer), filePath, "can't mix named members and positional members for struct value");
-						return false;
-					}					
-					value.memberName = consume(parser, lexer)->ident;
-					skip(parser);
-					namedValues = true;
-					break ;
-
-				case (TOKEN_VARIADIC):
-					if (!namedValues && dynlist_size(dest->value.strct.values)) {
-						parserError(consume(parser, lexer), filePath, "can't mix named members and positional members for struct value");
-						return false;
-					}
-
-					if (dest->value.strct.hasSpread) {
-						parserError(consume(parser, lexer), filePath, "... is only allowed once in struct value");
-						return false;
-					}
-
-					skip(parser);
-					namedValues = true;
-					value.isSpread = true;
-					dest->value.strct.hasSpread = true;
-					break ;
-
-				case (TOKEN_RCBRACKET):
-					goto closed;
-
-				default:
-deflt:;
-					if (namedValues) {
-						parserError(consume(parser, lexer), filePath, "can't mix named members and positional members for struct value");
-						return false;
-					}		
-					break ;
-			}
-			
-			if (!isConst) {
-				value.value = handleExpression(parser, lexer, filePath);
-				if (!value.value)
+				if (!namedValues && dynlist_size(dest->value.strct.values)) {
+					parserError(consume(parser, lexer), filePath, "can't mix named members and positional members for struct value");
 					return false;
-			}
+				}					
+				value.memberName = consume(parser, lexer)->ident;
+				skip(parser);
+				namedValues = true;
+				break ;
 
-			else {
-				value.value = node_create(parser->allocator, NODE_INVALID);
-				value.value->token = consume(parser, lexer);
-				if (!parseValue(parser, lexer, filePath, value.value->token, value.value, true)) {
-					node_destroy(value.value);
+			case (TOKEN_VARIADIC):
+				if (!namedValues && dynlist_size(dest->value.strct.values)) {
+					parserError(consume(parser, lexer), filePath, "can't mix named members and positional members for struct value");
 					return false;
 				}
-			}
 
-			dynlist_pushBack(&dest->value.strct.values, &value);
-		} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
-		skipNewlines(parser, lexer);
+				if (dest->value.strct.hasSpread) {
+					parserError(consume(parser, lexer), filePath, "... is only allowed once in struct value");
+					return false;
+				}
+
+				skip(parser);
+				namedValues = true;
+				value.isSpread = true;
+				dest->value.strct.hasSpread = true;
+				break ;
+
+			case (TOKEN_RCBRACKET):
+				if (dynlist_size(dest->value.strct.values))
+					goto closed;
+				parserError(consume(parser, lexer), filePath, "empty struct value");
+				return false;
+
+			default:
+deflt:;
+				if (namedValues) {
+					parserError(consume(parser, lexer), filePath, "can't mix named members and positional members for struct value");
+					return false;
+				}		
+				break ;
+		}
+		
+		if (!isConst) {
+			value.value = handleExpression(parser, lexer, filePath);
+			if (!value.value)
+				return false;
+		}
+
+		else {
+			value.value = node_create(parser->allocator, NODE_INVALID);
+			value.value->token = consume(parser, lexer);
+			if (!parseValue(parser, lexer, filePath, value.value->token, value.value, true)) {
+				node_destroy(value.value);
+				return false;
+			}
+		}
+
+		dynlist_pushBack(&dest->value.strct.values, &value);
+	} while (peek(parser, lexer) == TOKEN_COMMA && skip(parser));
+	skipNewlines(parser, lexer);
 closed:;
-		if (!expect(parser, lexer, TOKEN_RCBRACKET, filePath))
-			return false;
-	}
-	else
-		skip(parser);
+	if (!expect(parser, lexer, TOKEN_RCBRACKET, filePath))
+		return false;
 	return true;
 }
 
@@ -442,8 +441,22 @@ static bool parseValue(Parser *parser, const Lexer *lexer, const char *filePath,
 				skip(parser);
 			return true;
 
+		case (TOKEN_UNION):
 		case (TOKEN_LCBRACKET):
-			if (!parseStructValue(parser, lexer, filePath, dest, isConst))
+			bool isUnion = tok->kind == TOKEN_UNION;
+
+			if (isUnion && isConst) {
+				parserError(tok, filePath, "union keyword is only allowed to define types");
+				return false;
+			}
+
+			if (isUnion) {
+				dest->kind = NODE_TYPE;
+				if (!_handleType(parser, lexer, dest, filePath))
+					return false;
+				dest->type.strct.isUnion = true;
+			}
+			else if (!parseStructValue(parser, lexer, filePath, dest, isConst))
 				return false;
 			return true;
 
@@ -606,6 +619,7 @@ static bool prattParse(Parser *parser, const Lexer *lexer, const char *filePath,
 		case (TOKEN_LPAREN):
 		case (TOKEN_LBRACKET):
 		case (TOKEN_LCBRACKET):
+		case (TOKEN_UNION):
 			if (!parseValue(parser, lexer, filePath, tok, &lnode, false)) {
 				node_destroyInner(&lnode);
 				return false;
@@ -862,8 +876,12 @@ static bool handleTypeStruct(Parser *parser, const Lexer *lexer, Node *dst, cons
 		NodeTypeStructMember member = { 0 };
 		
 		const Token *tok = consume(parser, lexer);
-		if (tok->kind == TOKEN_RCBRACKET)
-			goto closed;
+		if (tok->kind == TOKEN_RCBRACKET) {
+			if (dynlist_size(dst->type.strct.members))
+				goto closed;
+			parserError(tok, filePath, "empty struct type");
+			return false;
+		}
 		if (tok->kind != TOKEN_IDENT)
 			return false;
 		member.name = tok->ident;
