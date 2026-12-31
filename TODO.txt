@@ -1,20 +1,23 @@
-- resolver need to check return statements (if not returning none)
-- Avoid conversion of out-bound numbers (UINT64_MAX u64 -> u32)
-- token_infoDump doesn't handle tabs
-- use ld instead of clang to link 
-- allow auto return type of forwarding declared function and infer based on body
-- allow includes in a certain way
-- handle tuple and struct assignation without let keyword
 - object
 - function overloading
+- allow includes in a certain way
+
+- runtime check with traps on array indexation with runtime defined size
+- trap if match value isn't handled in any of its patterns
+
+- handle variadic C functions and implement variadic OLI functions
+- error handling rust type ?/! fn()? | fn()!
+
+- resolver need to check return statements (if not returning none)
+- Avoid conversion of out-bound numbers (UINT64_MAX u64 -> u32)
+- use ld instead of clang to link 
+- token_infoDump doesn't handle tabs
+- allow auto return type of forwarding declared function and infer based on body
+- handle tuple and struct assignation without let keyword
 - debug infos handling (handling -debug flag properly)
 - warnings (unused variables, wrong return type, etc)
 - wildcard should be usable everywhere (lets statement, function arg, etc)
-- runtime check with traps on array indexation with runtime defined size
-- trap if match value isn't handled in any of its patterns
 - constexpr / consteval equivalent
 - main wrapper call malloc, implement alloca builtin to alloc on the stack ?
 - use any[*] to match C's void* (currently using u8[*]) 
-- handle variadic C functions and implement variadic OLI functions
-- error handling rust type ?/! fn()? | fn()!
 - a lot of error messages aren't helping
