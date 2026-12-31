@@ -17,3 +17,4 @@
 - use any[*] to match C's void* (currently using u8[*]) 
 - handle variadic C functions and implement variadic OLI functions
 - error handling rust type ?/! fn()? | fn()!
+- a lot of error messages aren't helping

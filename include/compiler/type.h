@@ -64,6 +64,7 @@ Type *type_function(Allocator *allocator, const TypeDescMutable *retType);
 Type *type_array(Allocator *allocator, Type *elemType, bool isSized, u64 size);
 Type *type_arrayRaw(Allocator *allocator, Type *elemType);
 Type *type_struct(Allocator *allocator, bool isUnion);
+bool type_checkIfEq(const Type *t);
 bool type_isAnyArray(const Type *t);
 bool type_structAddMember(Type *dest, Type *member, StringView name);
 Type *type_structGetMember(const Type *t, StringView name);

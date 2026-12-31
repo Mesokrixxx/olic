@@ -1,0 +1,64 @@
+fn extern write(fd: i32, buf: u8[*], n: u64): i64
+
+fn main() {
+    let isEq = "A is equal to B\n"
+    let notEq = "A is not equal to B\n"
+
+    let a: i32[][] = [[1, 2, 3], [4, 5, 6]]
+    let b: i32[][] = [[4, 5, 6], [1, 2, 3]]
+    let c = a
+
+	write(1, "Arrays\n", "Arrays\n".size())
+    if a == b {
+        write(1, isEq, isEq.size())
+    } else {
+        write(1, notEq, notEq.size())
+    }
+
+    if a == c {
+        write(1, isEq, isEq.size())
+    } else {
+        write(1, notEq, notEq.size())
+    }
+
+	if a != b {
+        write(1, isEq, isEq.size())
+    } else {
+        write(1, notEq, notEq.size())
+    }
+
+    if a != c {
+        write(1, isEq, isEq.size())
+    } else {
+        write(1, notEq, notEq.size())
+    }
+
+    let aT: (i32, (f64, f32)) = (5, (10, 15))
+    let bT: typeof(aT) = (6, (11, 16))
+    let cT = aT
+
+	write(1, "Tuples\n", "Tuples\n".size())
+    if aT == bT {
+        write(1, isEq, isEq.size())
+    } else {
+        write(1, notEq, notEq.size())
+    }
+
+    if aT == cT {
+        write(1, isEq, isEq.size())
+    } else {
+        write(1, notEq, notEq.size())
+    }
+
+	if aT != bT {
+        write(1, isEq, isEq.size())
+    } else {
+        write(1, notEq, notEq.size())
+    }
+
+    if aT != cT {
+        write(1, isEq, isEq.size())
+    } else {
+        write(1, notEq, notEq.size())
+    }
+}

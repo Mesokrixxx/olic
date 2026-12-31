@@ -75,6 +75,25 @@ Type *type_struct(Allocator *allocator, bool isUnion) {
 	return type;
 }
 
+bool type_checkIfEq(const Type *t) {
+	switch (t->kind) {
+		case (TYPE_PRIMITIVE): 
+			return true;
+		
+		case (TYPE_ARRAY): 
+			return type_checkIfEq(t->desc.array.elemType);
+		
+		case (TYPE_TUPLE):
+			dynlist_forEach(t->desc.tuple.elemTypes, it)
+				if (!type_checkIfEq(*it.elem))
+					return false;
+			return true;
+		
+		default:
+			return false;
+	}
+}
+
 bool type_isAnyArray(const Type *t) {
 	return t->kind == TYPE_ARRAY_RAW 
 		&& t->desc.array.elemType->kind == TYPE_PRIMITIVE 

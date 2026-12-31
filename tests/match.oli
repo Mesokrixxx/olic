@@ -24,10 +24,10 @@ fn main(args: char[][]) {
             _ : "Not a digit"
         }
 
-        // match desc {
-        //     "One" : putstr("He did write 1 : ", false),
-        //     _ : putstr("He didn't write 1 : ", false)
-        // }
+        match desc {
+            "One" : putstr("He did write 1 : ", false),
+            _ : putstr("He didn't write 1 : ", false)
+        }
 
         putstr(desc, true)
         i++

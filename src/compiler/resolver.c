@@ -448,7 +448,7 @@ static Type *resolveBinary(Resolver *resolver, Node *node, ResolverScope *scope,
 	if (!rbvalType)
 		return nullptr;
 
-	Type *binaryTypeRet;
+	Type *binaryTypeRet = nullptr;
 	switch (node->binary.op) {
 		case (TOKEN_AND):
 		case (TOKEN_OR):
@@ -459,16 +459,31 @@ static Type *resolveBinary(Resolver *resolver, Node *node, ResolverScope *scope,
 				return nullptr;
 			break ;
 
+		case (TOKEN_EQ):
+		case (TOKEN_NE):
+			if (type_eq(lbvalType, rbvalType) && type_checkIfEq(lbvalType)) {
+				binaryTypeRet = resolver->primitiveTypes[ANY_BOOL];
+				break ;
+			}
+
 		case (TOKEN_GR):
 		case (TOKEN_GE):
 		case (TOKEN_LR):
 		case (TOKEN_LE):
-		case (TOKEN_EQ):
-		case (TOKEN_NE):
 			Type *opType = type_common(lbvalType, rbvalType);
 			if (!opType) {
-				resolverError(node, filePath, "canno't compare those types");
+				resolverError(node, filePath, "couldn't find common type for binary operation");
 				return nullptr;
+			}
+
+			switch (opType->kind) {
+				case (TYPE_PRIMITIVE):
+				case (TYPE_REF):
+					break ;
+
+				default:
+					resolverError(node, filePath, "canno't order values");
+					return nullptr;
 			}
 
 			if (!addCastIfNeeded(resolver, &node->binary.left, lbvalType, opType, filePath))
@@ -1671,6 +1686,11 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 					return false;
 				}
 
+				if (type_isAuto(argType)) {
+					resolverError(node, filePath, "function's argument can't be auto");
+					return false;
+				}
+
 				current->solvedType = argType;
 
 				bool argIsMut = current->isMutable;
@@ -1692,6 +1712,10 @@ static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scop
 					fnRetType->kind = TYPE_VOID;
 			}
 			else if (type_isAuto(fnRetType)) {
+				if (node->fn.isExtern) {
+					resolverError(node, filePath, "extern function's return type must be specified");
+					return false;
+				}
 				resolverError(node, filePath, "canno't infer function return type");
 				return false;
 			}

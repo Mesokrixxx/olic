@@ -259,13 +259,96 @@ static void loopTranslate(IRContext *ctx, const Node *node, IRScope *scope) {
 	LLVMPositionBuilderAtEnd(ctx->builder, endBlock);
 }
 
+static LLVMValueRef valueEqTranslate(IRContext *ctx, Type *type, LLVMValueRef a, LLVMValueRef b, bool neq) {
+	switch (type->kind) {
+		case (TYPE_PRIMITIVE):
+			if (type_isDecimal(type))
+				return LLVMBuildFCmp(ctx->builder, neq ? LLVMRealUNE : LLVMRealOEQ, a, b, neq ? "fneq" : "feq");
+			return LLVMBuildICmp(ctx->builder, neq ? LLVMIntNE : LLVMIntEQ, a, b, neq ? "neq" : "eq");
+
+		case (TYPE_TUPLE): {
+			LLVMValueRef res = nullptr;
+
+			dynlist_forEach(type->desc.tuple.elemTypes, it) {
+				LLVMValueRef ea = LLVMBuildExtractValue(ctx->builder, a, it.idx, "t.a");
+				LLVMValueRef eb = LLVMBuildExtractValue(ctx->builder, b, it.idx, "t.b");
+				LLVMValueRef e = valueEqTranslate(ctx, *it.elem, ea, eb, neq);
+
+				res = res 
+					? neq 
+						? LLVMBuildOr(ctx->builder, res, e, "t.neq") 
+						: LLVMBuildAnd(ctx->builder, res, e, "t.eq") 
+					: e;
+			}
+			return res;
+		}
+
+		case TYPE_ARRAY: {
+			Type *elemT = type->desc.array.elemType;
+			LLVMTypeRef elemRef = typeGetStorageRef(ctx, elemT);
+			LLVMTypeRef u64Ty = typeGetPrimitiveRef(ctx, ANY_U64);
+			LLVMTypeRef boolTy = LLVMInt1TypeInContext(ctx->context);
+
+			LLVMValueRef dataA = LLVMBuildExtractValue(ctx->builder, a, 0, "a.data");
+			LLVMValueRef lenA = LLVMBuildExtractValue(ctx->builder, a, 1, "a.len");
+			LLVMValueRef dataB = LLVMBuildExtractValue(ctx->builder, b, 0, "b.data");
+			LLVMValueRef lenB = LLVMBuildExtractValue(ctx->builder, b, 1, "b.len");
+
+			LLVMValueRef fn = LLVMGetBasicBlockParent(LLVMGetInsertBlock(ctx->builder));
+			LLVMBasicBlockRef pre = LLVMGetInsertBlock(ctx->builder);
+			LLVMBasicBlockRef check = LLVMAppendBasicBlockInContext(ctx->context, fn, "arr.eq.check");
+			LLVMBasicBlockRef body = LLVMAppendBasicBlockInContext(ctx->context, fn, "arr.eq.body");
+			LLVMBasicBlockRef inc = LLVMAppendBasicBlockInContext(ctx->context, fn, "arr.eq.inc");
+			LLVMBasicBlockRef end = LLVMAppendBasicBlockInContext(ctx->context, fn, "arr.eq.end");
+
+			LLVMValueRef lenEq = LLVMBuildICmp(ctx->builder, LLVMIntEQ, lenA, lenB, "arr.len.eq");
+			LLVMBuildCondBr(ctx->builder, lenEq, check, end);
+
+			LLVMPositionBuilderAtEnd(ctx->builder, check);
+			LLVMValueRef idx = LLVMBuildPhi(ctx->builder, u64Ty, "arr.idx");
+			LLVMValueRef idx0 = LLVMConstInt(u64Ty, 0, false);
+			LLVMValueRef cond = LLVMBuildICmp(ctx->builder, LLVMIntULT, idx, lenA, "arr.more");
+			LLVMBuildCondBr(ctx->builder, cond, body, end);
+
+			LLVMPositionBuilderAtEnd(ctx->builder, body);
+			LLVMValueRef pa = LLVMBuildInBoundsGEP2(ctx->builder, elemRef, dataA, &idx, 1, "a.elem.ptr");
+			LLVMValueRef pb = LLVMBuildInBoundsGEP2(ctx->builder, elemRef, dataB, &idx, 1, "b.elem.ptr");
+			LLVMValueRef va = LLVMBuildLoad2(ctx->builder, elemRef, pa, "a.elem");
+			LLVMValueRef vb = LLVMBuildLoad2(ctx->builder, elemRef, pb, "b.elem");
+			LLVMValueRef elemEq = valueEqTranslate(ctx, elemT, va, vb, true);
+			LLVMBasicBlockRef mismatchPred = LLVMGetInsertBlock(ctx->builder);
+			LLVMBuildCondBr(ctx->builder, elemEq, end, inc);
+
+			LLVMPositionBuilderAtEnd(ctx->builder, inc);
+			LLVMValueRef idxNext = LLVMBuildAdd(ctx->builder, idx, LLVMConstInt(u64Ty, 1, false), "arr.idx.next");
+			LLVMBuildBr(ctx->builder, check);
+
+			LLVMValueRef idxVals[2] = { idx0, idxNext };
+			LLVMBasicBlockRef idxBlocks[2] = { pre, inc };
+			LLVMAddIncoming(idx, idxVals, idxBlocks, 2);
+
+			LLVMPositionBuilderAtEnd(ctx->builder, end);
+			LLVMValueRef phi = LLVMBuildPhi(ctx->builder, boolTy, "arr.eq");
+			LLVMValueRef f = LLVMConstInt(boolTy, 0, false);
+			LLVMValueRef t = LLVMConstInt(boolTy, 1, false);
+			LLVMValueRef mismatchVal = neq ? t : f;
+			LLVMValueRef equalVal = neq ? f : t;
+			LLVMValueRef vals[3] = { mismatchVal, equalVal, mismatchVal };
+			LLVMBasicBlockRef blocks[3] = { pre, check, mismatchPred };
+			LLVMAddIncoming(phi, vals, blocks, 3);
+			return phi;
+		}
+
+		default:
+			unreachable();
+	}
+}
+
 static LLVMValueRef comparisonTranslate(IRContext *ctx, TokenKind op, LLVMValueRef lval, LLVMValueRef rval, bool isDecimal, bool isSigned) {
 	if (isDecimal) {
 		LLVMRealPredicate pred;
 
 		switch (op) {
-			case (TOKEN_EQ): pred = LLVMRealOEQ; break ;
-			case (TOKEN_NE): pred = LLVMRealUNE; break ;
 			case (TOKEN_LR): pred = LLVMRealOLT; break ;
 			case (TOKEN_LE): pred = LLVMRealOLE; break ;
 			case (TOKEN_GR): pred = LLVMRealOGT; break ;
@@ -278,8 +361,6 @@ static LLVMValueRef comparisonTranslate(IRContext *ctx, TokenKind op, LLVMValueR
 	LLVMIntPredicate pred;
 	
 	switch (op) {
-		case (TOKEN_EQ): pred = LLVMIntEQ; break ;
-		case (TOKEN_NE): pred = LLVMIntNE; break ;
 		case (TOKEN_LR): pred = isSigned ? LLVMIntSLT : LLVMIntULT; break ;
 		case (TOKEN_LE): pred = isSigned ? LLVMIntSLE : LLVMIntULE; break ;
 		case (TOKEN_GR): pred = isSigned ? LLVMIntSGT : LLVMIntUGT; break ;
@@ -333,13 +414,21 @@ static LLVMValueRef binaryTranslate(IRContext *ctx, const Node *node, IRScope *s
 	bool isSigned = type_isSigned(node->solvedType);
 
 	switch (node->binary.op) {
+		case (TOKEN_NE):
+		case (TOKEN_EQ):
+			Type *opType = node->binary.left->solvedType;
+			if (opType->kind == TYPE_REF)
+				opType = opType->desc.ref.type;
+			return valueEqTranslate(ctx, opType, lval, rval, node->binary.op == TOKEN_NE);
+
 		case (TOKEN_GR):
 		case (TOKEN_GE):
 		case (TOKEN_LR):
 		case (TOKEN_LE):
-		case (TOKEN_EQ):
-		case (TOKEN_NE):
-			return comparisonTranslate(ctx, node->binary.op, lval, rval, isDecimal, isSigned);
+			Type *leftType = node->binary.left->solvedType;
+			if (leftType->kind == TYPE_REF)
+				leftType = leftType->desc.ref.type;
+			return comparisonTranslate(ctx, node->binary.op, lval, rval, type_isDecimal(leftType), type_isSigned(leftType));
 
 		case (TOKEN_MODULO):
 			return isSigned
@@ -830,7 +919,7 @@ static LLVMValueRef matchPatternCond(IRContext *ctx, const NodeMatchPattern *pat
 		case NODEMATCH_EXPR: {
 			LLVMValueRef patVal = 
 				node_translate(ctx, pat->expr, scope, false);
-			return comparisonTranslate(ctx, TOKEN_EQ, val, patVal, isDec, isSigned);
+			return valueEqTranslate(ctx, valType, val, patVal, false);
 		}
 
 		case NODEMATCH_RANGE: {
