@@ -1,0 +1,30 @@
+fn add(a: i32, b: i32) {
+    return a + b
+}
+
+fn add(a: f32, b: f32) {
+    return a + b
+}
+
+fn tmp(a: i32&) {
+    return a
+}
+
+fn tmp(a: i32) {
+    return a
+}
+
+fn main() {
+    let a = add(5 as i32, 2 as i32)
+    let a = add(5.0f, 4.0f)
+
+    add(5, 5.0)
+    add(5, 5)
+
+    let a = tmp(5)
+    let b: i32& = a
+    let c = tmp(b)
+
+    c = 6
+    return 0
+}

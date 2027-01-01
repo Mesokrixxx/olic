@@ -1,6 +1,7 @@
 #include "compiler/resolver.h"
 #include "shic/debug/assert.h"
 #include "shic/error/error.h"
+#include "shic/io/print.h"
 
 typedef enum : u8 {
 	BUILTINFN_FN,
@@ -16,11 +17,18 @@ typedef enum : u8 {
 	X("size", 0, TYPE_ARRAY, Size)
 
 typedef struct {
+	enum {
+		RS_VAR,
+		RS_CONSTANT,
+		RS_TYPE,
+		RS_FN
+	} kind;
 	Type *type;
-	bool isMutable;
-	bool isType;
-	bool isConst;
-	Node *constantValue;
+	union {
+		struct { bool mutable; } var;
+		struct { Node *value; } constant;
+		struct { Map *set; } fn;
+	};
 } ResolverScopeValue;
 
 typedef struct resolverScope {
@@ -131,16 +139,16 @@ static void symbolPropagateMutLValue(Node *node, bool isMut) {
 	}
 }
 
-static ResolverScopeValue *scopeGetSymbol(ResolverScope *scope, StringView name, Node *node, const char *filePath) {
+static ResolverScopeValue *scopeGetVar(ResolverScope *scope, StringView name, Node *node, const char *filePath) {
 	ResolverScopeValue *type = _scopeGetIntern(scope, name);
 
 	if (type) {
-		symbolPropagateMutLValue(node, type->isMutable);
-
-		if (type->isType) {
-			resolverError(node, filePath, "unexpected typename '{}'", name);
+		if (type->kind != RS_VAR) {
+			resolverError(node, filePath, "expected variable '{}'", name);
 			return nullptr;
 		}
+
+		symbolPropagateMutLValue(node, type->var.mutable);
 		return type;
 	}
 	resolverError(node, filePath, "undefined variable '{}'", name);
@@ -151,48 +159,48 @@ static Type *scopeGetType(ResolverScope *scope, StringView name, const Node *nod
 	ResolverScopeValue *type = _scopeGetIntern(scope, name);
 
 	if (type) {
-		if (!type->isType) {
+		if (type->kind != RS_TYPE) {
 			resolverError(node, filePath, "expected typename '{}'", name);
 			return nullptr;
 		}
+
 		return type->type;
 	}
 	resolverError(node, filePath, "undefined typename '{}'", name);
 	return nullptr;
 }
 
-static bool scopeAddSymbol(ResolverScope *scope, Node *node, StringView name, bool isMutable, Type *type, const char *filePath) {
+static bool scopeAddVar(ResolverScope *scope, Node *node, StringView name, bool isMutable, Type *type, const char *filePath) {
 	ResolverScopeValue *rsval = map_get(scope->values, &name);
 	if (rsval) {
-		if (rsval->isType)
-			resolverError(node, filePath, "unexpected typename '{}'", name);
-		else
-			resolverError(node, filePath, "redefinition of symbol '{}'", name);
+		resolverError(node, filePath, "redefinition of symbol '{}'", name);
 		return false;
 	}
 
 	ResolverScopeValue val = {
+		.kind = RS_VAR,
 		.type = type,
-		.isMutable = isMutable
+		.var = {
+			.mutable = isMutable
+		}
 	};
 	map_insert(scope->values, &name, &val);
 	return true;
 }
 
-static bool scopeAddConstSymbol(ResolverScope *scope, Node *node, StringView name, Node *value, Type *type, const char *filePath) {
+static bool scopeAddConstVar(ResolverScope *scope, Node *node, StringView name, Node *value, Type *type, const char *filePath) {
 	ResolverScopeValue *rsval = map_get(scope->values, &name);
 	if (rsval) {
-		if (rsval->isType)
-			resolverError(node, filePath, "unexpected typename '{}'", name);
-		else
-			resolverError(node, filePath, "redefinition of symbol '{}'", name);
+		resolverError(node, filePath, "redefinition of symbol '{}'", name);
 		return false;
 	}
 
 	ResolverScopeValue val = {
+		.kind = RS_CONSTANT,
 		.type = type,
-		.isConst = true,
-		.constantValue = value
+		.constant = {
+			.value = value
+		}
 	};
 	map_insert(scope->values, &name, &val);
 	return true;
@@ -201,17 +209,66 @@ static bool scopeAddConstSymbol(ResolverScope *scope, Node *node, StringView nam
 static bool scopeAddType(ResolverScope *scope, Node *node, StringView name, Type *type, const char *filePath) {
 	ResolverScopeValue *rsval = map_get(scope->values, &name);
 	if (rsval) {
-		if (rsval->isType)
-			resolverError(node, filePath, "redefinition of typename '{}'", name);
-		else
-			resolverError(node, filePath, "unexpected symbol '{}'", name);
+		resolverError(node, filePath, "redefinition of symbol '{}'", name);
 		return false;
 	}
 
 	ResolverScopeValue val = {
+		.kind = RS_TYPE,
 		.type = type,
-		.isType = true,
 	};
+	map_insert(scope->values, &name, &val);
+	return true;
+}
+
+static StringView mangleFnName(Resolver *resolver, StringView name, Type *type) {
+	String str;
+	string_init(allocator(resolver->arena), &str, nullptr, 64);
+
+	sprint(&str, "${}", name);
+	dynlist_forEach(type->desc.fn.argTypes, it) {
+		TypeDescMutable *current = it.elem;
+		if (current->isMutable)
+			string_append(&str, 'm');
+		type_addTypeAsCstrToString(&str, it.elem->type);
+	}
+	return (StringView){ .str = str, .len = string_length(str) };
+}
+
+static bool scopeAddFn(Resolver *resolver, ResolverScope *scope, Node *node, StringView name, Type *type, const char *filePath) {
+	ResolverScopeValue *rsval = map_get(scope->values, &name);
+	StringView mangledName = mangleFnName(resolver, name, type);
+
+	if (rsval) {
+		if (rsval->kind != RS_FN) {
+			resolverError(node, filePath, "redefinition of symbol '{}'", name);
+			return false;
+		}
+
+		if (map_get(rsval->fn.set, &mangledName)) {
+			resolverError(node, filePath, "redefinition of function '{}'", name);
+			return false;
+		}
+
+		node->fn.name = mangledName;
+		map_insert(rsval->fn.set, &mangledName, &type);
+		return true;
+	}
+
+	Map *set = 
+		map_create(
+			allocator(resolver->arena),
+			sizeof(StringView), sizeof(Type *),
+			map_stringviewHash, map_stringviewCmp);
+
+	map_insert(set, &mangledName, &type);
+	ResolverScopeValue val = {
+		.kind = RS_FN,
+		.fn = {
+			.set = set
+		}
+	};
+	node->fn.name = mangledName;
 	map_insert(scope->values, &name, &val);
 	return true;
 }
@@ -321,7 +378,7 @@ static Type *typeFromNodeType(Resolver *resolver, Node *node, ResolverScope *sco
 			dynlist_forEach(node->type.enm.members, it) {
 				NodeTypeEnumMember *current = it.elem;
 
-				if (!scopeAddConstSymbol(scope, node, current->name, current->value, typeEnum, filePath))
+				if (!scopeAddConstVar(scope, node, current->name, current->value, typeEnum, filePath))
 					return nullptr;
 			}
 			return typeEnum;
@@ -907,7 +964,7 @@ static bool nodeIsType(Resolver *resolver, Node *node, ResolverScope *scope) {
 		case (NODE_VAR): {
 			ResolverScopeValue *sym = 
 				_scopeGetIntern(scope, node->var);
-			return sym && sym->isType;		
+			return sym && sym->kind == RS_TYPE;		
 		}
 
 		case (NODE_CALL): {
@@ -1506,12 +1563,12 @@ static Type *_resolveExpressionIntern(Resolver *resolver, Node *node, ResolverSc
 			if (!compileOptions->noEntry && stringview_eq(node->var, MAIN_SV))
 				node->var = MAIN_CHANGEDNAME;
 			
-			ResolverScopeValue *sym = scopeGetSymbol(scope, node->var, node, filePath);
+			ResolverScopeValue *sym = scopeGetVar(scope, node->var, node, filePath);
 			if (!sym)
 				return nullptr;
 
-			if (sym->isConst)
-				*node = *sym->constantValue;
+			if (sym->kind == RS_CONSTANT)
+				*node = *sym->constant.value;
 			return sym->type;
 
 		case (NODE_VALUE):
@@ -1639,87 +1696,92 @@ static bool resolveLet(Resolver *resolver, Node *node, ResolverScope *scope, con
 	if (node->let.isPattern && node->let.expr)
 		node->let.isMutable = node->let.expr->isMutable;
 
-	if (!scopeAddSymbol(scope, node, node->let.name, node->let.isMutable, letType, filePath))
+	if (!scopeAddVar(scope, node, node->let.name, node->let.isMutable, letType, filePath))
 		return false;
 
 	node->solvedType = letType;
 	return true;
 }
 
+static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scope, TypeDescMutable *expectedReturnType, const char *filePath);
+
+static bool resolveFn(Resolver *resolver, Node *node, ResolverScope *scope, const char *filePath) {
+	const bool fnIsMain = stringview_eq(node->fn.name, MAIN_SV);
+	if (!compileOptions->noEntry && fnIsMain)
+		node->fn.name = MAIN_CHANGEDNAME;
+
+	Type *fnRetType = typeFromNode(resolver, node->fn.returnType, scope, filePath);
+	if (!fnRetType)
+		return false;
+
+	if (fnIsMain) {
+		Type *typeI32 = type_primitive(allocator(resolver->arena), ANY_I32);
+
+		if (type_isAuto(fnRetType))
+			*fnRetType = *typeI32;
+		else if (!type_eq(fnRetType, typeI32)) {
+			resolverError(node, filePath, "main return type must be i32");
+			return false;
+		}
+	}
+	
+	Type *fnType = 
+		type_function(allocator(resolver->arena), 
+			&(TypeDescMutable){ 
+				fnRetType, 
+				node->fn.returnType->isMutable 
+			});
+	
+	ResolverScope *argScope = scopeCreate(resolver, scope);
+	dynlist_forEach(node->fn.args, it) {
+		Node *current = *it.elem;
+		Type *argType = typeFromNode(resolver, current->arg.type, scope, filePath);
+		if (!argType)
+			return false;
+		if (argType->kind == TYPE_VOID || type_isAuto(argType)) {
+			resolverError(current, filePath, "argument type can't be {}", 
+				argType->kind == TYPE_VOID ? "void" : "auto");
+			return false;
+		}
+
+		current->solvedType = argType;
+
+		bool argIsMut = current->isMutable;
+		dynlist_pushBack(&fnType->desc.fn.argTypes, 
+			(&(TypeDescMutable){ 
+				.type = argType, 
+				.isMutable = argIsMut 
+			}));
+		if (!scopeAddVar(argScope, node, current->arg.name, argIsMut, argType, filePath))
+			return false;
+	}
+
+	if (!scopeAddFn(resolver, scope, node, node->fn.name, fnType, filePath))
+		return false;
+
+	if (node->fn.block) {
+		if (!resolveStatement(resolver, node->fn.block, argScope, &fnType->desc.fn.retType, filePath))
+			return false;
+		if (type_isAuto(fnRetType))
+			fnRetType->kind = TYPE_VOID;
+	}
+	else if (type_isAuto(fnRetType)) {
+		if (node->fn.isExtern) {
+			resolverError(node, filePath, "extern function's return type must be specified");
+			return false;
+		}
+		resolverError(node, filePath, "canno't infer function return type");
+		return false;
+	}
+	node->solvedType = fnType;
+	return true;
+}
+
 static bool resolveStatement(Resolver *resolver, Node *node, ResolverScope *scope, TypeDescMutable *expectedReturnType, const char *filePath) {
 	switch (node->kind) {
 		case (NODE_FN):
-			const bool fnIsMain = stringview_eq(node->fn.name, MAIN_SV);
-			if (!compileOptions->noEntry && fnIsMain)
-				node->fn.name = MAIN_CHANGEDNAME;
-
-			Type *fnRetType = typeFromNode(resolver, node->fn.returnType, scope, filePath);
-			if (!fnRetType)
+			if (!resolveFn(resolver, node, scope, filePath))
 				return false;
-
-			if (fnIsMain) {
-				Type *typeI32 = type_primitive(allocator(resolver->arena), ANY_I32);
-
-				if (type_isAuto(fnRetType))
-					*fnRetType = *typeI32;
-				else if (!type_eq(fnRetType, typeI32)) {
-					resolverError(node, filePath, "main return type must be i32");
-					return false;
-				}
-			}
-			
-			Type *fnType = 
-				type_function(allocator(resolver->arena), 
-					&(TypeDescMutable){ 
-						fnRetType, 
-						node->fn.returnType->isMutable 
-					});
-			
-			ResolverScope *argScope = scopeCreate(resolver, scope);
-			dynlist_forEach(node->fn.args, it) {
-				Node *current = *it.elem;
-				Type *argType = typeFromNode(resolver, current->arg.type, scope, filePath);
-				if (!argType)
-					return false;
-				if (argType->kind == TYPE_VOID) {
-					resolverError(current, filePath, "argument type can't be none");
-					return false;
-				}
-
-				if (type_isAuto(argType)) {
-					resolverError(node, filePath, "function's argument can't be auto");
-					return false;
-				}
-
-				current->solvedType = argType;
-
-				bool argIsMut = current->isMutable;
-				dynlist_pushBack(&fnType->desc.fn.argTypes, 
-					(&(TypeDescMutable){ 
-						.type = argType, 
-						.isMutable = argIsMut 
-					}));
-				if (!scopeAddSymbol(argScope, node, current->arg.name, argIsMut, argType, filePath))
-					return false;
-			}
-
-			if (!scopeAddSymbol(scope, node, node->fn.name, false, fnType, filePath))
-				return false;
-			if (node->fn.block) {
-				if (!resolveStatement(resolver, node->fn.block, argScope, &fnType->desc.fn.retType, filePath))
-					return false;
-				if (type_isAuto(fnRetType))
-					fnRetType->kind = TYPE_VOID;
-			}
-			else if (type_isAuto(fnRetType)) {
-				if (node->fn.isExtern) {
-					resolverError(node, filePath, "extern function's return type must be specified");
-					return false;
-				}
-				resolverError(node, filePath, "canno't infer function return type");
-				return false;
-			}
-			node->solvedType = fnType;
 			break ;
 
 		case (NODE_TYPENAME):

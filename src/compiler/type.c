@@ -75,6 +75,66 @@ Type *type_struct(Allocator *allocator, bool isUnion) {
 	return type;
 }
 
+void type_addTypeAsCstrToString(String *destptr, const Type *t) {
+	String tmp;
+	string_init(t->allocator, &tmp, nullptr, 32);
+	
+	switch (t->kind) {
+		case (TYPE_PRIMITIVE):
+			if (t->desc.primitive.enumId)
+				sprint(&tmp, "e{}", t->desc.primitive.enumId);
+			else
+				sprint(&tmp, "{}", any_kindSV((Any){ .kind = t->desc.primitive.type }));
+			break ;
+
+		case (TYPE_ARRAY):
+		case (TYPE_ARRAY_RAW):
+			sprint(&tmp, "{}", t->kind == TYPE_ARRAY ? "a" : "ar");
+			type_addTypeAsCstrToString(&tmp, t->desc.array.elemType);
+			break ;
+
+		case (TYPE_TUPLE):
+			sprint(&tmp, "t");
+			dynlist_forEach(t->desc.tuple.elemTypes, it)
+				type_addTypeAsCstrToString(&tmp, *it.elem);
+			break ;
+
+		case (TYPE_FUNCTION):
+			sprint(&tmp, "{}", t->desc.fn.retType.isMutable ? "fm" : "f");
+			type_addTypeAsCstrToString(&tmp, t->desc.fn.retType.type);
+			dynlist_forEach(t->desc.fn.argTypes, it) {
+				if (it.elem->isMutable)
+					string_append(&tmp, 'm');
+				type_addTypeAsCstrToString(&tmp, it.elem->type);
+			}
+			break ;
+
+		case (TYPE_STRUCT):
+			if (!t->desc.strct.id) {
+				sprint(&tmp, "{}", t->desc.strct.isUnion ? "u" : "st");
+				dynlist_forEach(t->desc.strct.members, it) {
+					string_appendCstr(&tmp, it.elem->name.str, it.elem->name.len);
+					type_addTypeAsCstrToString(&tmp, it.elem->type);
+				}
+			}
+			else {
+				sprint(&tmp, "{}{}", 
+					t->desc.strct.isUnion ? "u" : "st", t->desc.strct.id);
+			}
+			break ;
+
+		case (TYPE_REF):
+			sprint(&tmp, "r");
+			type_addTypeAsCstrToString(&tmp, t->desc.ref.type);
+			break ;
+
+		default:
+			unreachable();
+	}
+	string_appendCstr(destptr, tmp);
+	string_destroy(tmp);
+}
+
 bool type_checkIfEq(const Type *t) {
 	switch (t->kind) {
 		case (TYPE_PRIMITIVE): 
