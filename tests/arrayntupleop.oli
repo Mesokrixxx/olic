@@ -8,7 +8,7 @@ fn main() {
     let b: i32[][] = [[4, 5, 6], [1, 2, 3]]
     let c = a
 
-	write(1, "Arrays\n", "Arrays\n".size())
+    write(1, "Arrays\n", "Arrays\n".size())
     if a == b {
         write(1, isEq, isEq.size())
     } else {
@@ -21,7 +21,7 @@ fn main() {
         write(1, notEq, notEq.size())
     }
 
-	if a != b {
+    if a != b {
         write(1, isEq, isEq.size())
     } else {
         write(1, notEq, notEq.size())
@@ -37,7 +37,7 @@ fn main() {
     let bT: typeof(aT) = (6, (11, 16))
     let cT = aT
 
-	write(1, "Tuples\n", "Tuples\n".size())
+    write(1, "Tuples\n", "Tuples\n".size())
     if aT == bT {
         write(1, isEq, isEq.size())
     } else {
@@ -50,7 +50,7 @@ fn main() {
         write(1, notEq, notEq.size())
     }
 
-	if aT != bT {
+    if aT != bT {
         write(1, isEq, isEq.size())
     } else {
         write(1, notEq, notEq.size())
